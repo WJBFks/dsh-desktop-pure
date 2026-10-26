@@ -1,6 +1,6 @@
 # DSH Desktop Pure
 
-**Tested DSH version**: `0.1.2-rc.1`
+**Tested DSH version**: `0.2.1-rc.2`
 
 > A **zero-intrusion, pure-WebUI desktop shell** for DeepSeek Harness (`dsh web`): an Electron window that hosts the local Harness web app as a native desktop experience — **without modifying any DSH source code, resource, or configuration**.
 

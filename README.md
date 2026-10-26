@@ -1,6 +1,6 @@
 # DSH Desktop Pure
 
-**实测 DSH 版本**：`0.1.2-rc.1`
+**实测 DSH 版本**：`0.2.1-rc.2`
 
 > DeepSeek Harness（`dsh web`）的**零侵入纯 WebUI 桌面套壳**：用 Electron 把本地 Harness 网页应用装进原生桌面窗口，**不修改 DSH 源程序的任何代码、资源与配置**。
 
