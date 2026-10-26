@@ -44,13 +44,32 @@ const {
   WebContentsView,
   Menu,
   Tray,
-  dialog,
+  // dialog is deliberately NOT imported: native message boxes are permanently
+  // banned in this project (user rule) — all confirmations are shell-drawn
+  // via askShellConfirm / the 关机 modal (see menu.html).
   shell,
   screen,
   ipcMain,
   nativeTheme,
+  protocol,
   safeStorage
 } = require('electron');
+
+// DSH's client-resources registry routes `dsh-resource://<protocol>/…` addresses
+// through `new URL(address).hostname`. Chromium only parses a host for a
+// non-special scheme once the scheme is registered as `standard`; Electron 31
+// (Chrome 124, before the URL-parsing change landed) leaves hostname EMPTY for
+// unregistered schemes. Without this, every resource record reports status
+// "none" and the file preview shows 文件资源服务不可用 even though the "file"
+// provider is registered. Must run before app ready. Nothing is ever LOADED
+// through this scheme — the registration only fixes URL parsing.
+try {
+  protocol.registerSchemesAsPrivileged([
+    { scheme: 'dsh-resource', privileges: { standard: true } }
+  ]);
+} catch (err) {
+  console.warn('[DSH Desktop Pure] dsh-resource scheme registration failed:', err && err.message);
+}
 const { spawn, spawnSync, execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -338,6 +357,57 @@ async function tryRestoreWindowsDsh(configuredPort, onProgress) {
   }
 }
 
+/**
+ * Self-heal for a failed Windows recovery (the router error the user sees as
+ * 「无法验证先前 DSH 的恢复凭据」). Instead of only telling the user to retry,
+ * positively identify the listener and, when it is provably a DSH web server on
+ * the endpoint's port, stop it and start a fresh instance. "Positively" keeps
+ * the recovery bar: the PID must own (or be recorded for) the port AND its
+ * command line must match DSH's web launch shape. Anything less — a foreign
+ * listener, or a CIM query that still cannot answer — returns null and the
+ * caller falls through to the original actionable error, touching nothing.
+ */
+async function restartUnverifiedWindowsDsh(cfg, dshBin, port, report) {
+  if (process.platform !== 'win32' || !Number.isInteger(port) || port <= 0) return null;
+  try {
+    const record = readWindowsRecovery();
+    // Candidate PID: whoever provably owns the port now; otherwise the
+    // recorded listener (its lookup may only be transiently failing).
+    const owner = await findPortOwnerAsync(port);
+    let pid = null;
+    let provenListener = false;
+    if (owner) { pid = owner.pid; provenListener = true; }
+    else if (record && record.port === port && Number.isInteger(record.pid) && record.pid > 0) pid = record.pid;
+    if (!pid || pid === process.pid) return null;
+    const identity = await windowsProcessIdentityAsync(pid);
+    if (!identity) return null;
+    // A proven port owner needs only the DSH-web command shape — dsh started
+    // without an explicit --port still listens on this exact port (the OS
+    // proves it). A PID that comes only from the record must still name this
+    // port (or --port 0), so a same-package server elsewhere is never killed.
+    const command = String(identity.commandLine || '');
+    const confirmed = provenListener
+      ? /@deepseek-ai[\\/]dsh/i.test(command) && /(?:^|\s)web(?:\s|$)/i.test(command)
+      : isExpectedWindowsDshCommand(command, port);
+    if (!confirmed) return null;
+    if (typeof report === 'function') report('checking', '已确认为旧 DSH 进程，正在结束并重新启动…');
+    if (!(await forceKillPidAsync(pid))) return null;
+    // Wait for the listener to actually leave before claiming the port.
+    const deadline = Date.now() + 8_000;
+    for (;;) {
+      const still = await findPortOwnerAsync(port);
+      if (!still) break; // port released
+      if (still.pid !== pid) return null; // a different listener appeared
+      if (Date.now() >= deadline) return null; // the killed PID still holds it
+      await sleep(250);
+    }
+    clearWindowsRecovery(); // the stale credential must not survive the restart
+    return await spawnOnPort(cfg, port, dshBin, report);
+  } catch {
+    return null;
+  }
+}
+
 /** Stop only the still-verified listener represented by the encrypted record. */
 function stopWindowsRecoveryOnQuit() {
   if (process.platform !== 'win32') return true;
@@ -554,8 +624,11 @@ async function waitForServer(fixedUrl, urlProbe, child, timeoutMs, onProgress) {
 // Port policy: reuse → spawn → conflict dialog (never the next port)
 // ---------------------------------------------------------------------------
 
-/** Ask the user how to proceed when a foreign process holds the port. */
-function showPortConflictDialog(port, owner) {
+/**
+ * Shell-drawn port-conflict confirmation (never a native dialog).
+ * Returns true → retry the probe, false → the caller quits.
+ */
+async function showPortConflictDialog(port, owner) {
   const who = owner
     ? `占用进程：${owner.name}\nPID：${owner.pid}`
     : '已确认端口被占用，但未能识别出具体进程。';
@@ -569,16 +642,13 @@ function showPortConflictDialog(port, owner) {
       ? `可在终端执行：kill ${owner.pid}`
       : `可执行：lsof -i :${port}  查看占用进程。`;
   }
-  const choice = dialog.showMessageBoxSync({
-    type: 'warning',
-    title: '端口被占用',
-    message: `端口 ${port} 已被其他进程占用，无法启动 dsh web：`,
+  const response = await askShellConfirm({
+    title: `端口 ${port} 已被其他进程占用，无法启动 dsh web：`,
     detail: `${who}\n\n${tip}\n\n结束该进程后点击「重试」，或关闭本程序。`,
-    buttons: ['重试', '关闭'],
-    defaultId: 1,
-    cancelId: 1
+    buttons: [{ label: '重试' }, { label: '关闭', danger: true }],
+    cancelIndex: 1
   });
-  return choice === 0; // true → retry
+  return response === 0; // true → retry
 }
 
 /** Spawn `dsh web --no-open --port <port>` and wait until it serves. */
@@ -661,6 +731,11 @@ async function resolveServerFor(cfg, ep, onProgress) {
   if (restored !== null) {
     if (restored.unavailable) {
       if (cfg.verbose) console.warn(`[DSH Desktop Pure] Windows recovery unavailable: ${restored.reason}`);
+      // Self-heal before giving up: if the recorded PID can still be positively
+      // identified as the DSH listener, stop it and start a fresh instance.
+      // Never verifiable → fall through to the actionable error below.
+      const revived = await restartUnverifiedWindowsDsh(cfg, dshBin, port, report);
+      if (revived) return revived;
       const credentialState = restored.retained
         ? '凭据已保留，未结束任何进程。'
         : '不安全或失效的凭据已清理，未结束任何进程。';
@@ -687,7 +762,7 @@ async function resolveServerFor(cfg, ep, onProgress) {
       throw err;
     }
     const owner = findPortOwner(port);
-    if (!showPortConflictDialog(port, owner)) app.exit(0);
+    if (!(await showPortConflictDialog(port, owner))) app.exit(0);
     // else: loop back and probe again
   }
 }
@@ -2009,6 +2084,7 @@ function createWindow() {
     titlebarView = null;
     menuView = null;
     openMenu = null;
+    settleShellConfirm(); // the view is gone; any waiting confirm cancels
   });
 }
 
@@ -2844,6 +2920,8 @@ function buildPureInfo() {
       wslAvailable,
       detecting: Boolean(wsl && wsl._wslDetectInFlight)
     },
+    // 桌面端配置 → 关机 section (close hint + shutdown default-check prefs).
+    settings: loadSettings(),
     releaseUpdate: releaseUpdateSnapshot()
   };
 }
@@ -2875,10 +2953,269 @@ function hideToTray() {
   if (win !== null && !win.isDestroyed()) win.hide();
 }
 
-/** Truly quit (tray "退出" / File→退出). before-quit cleans up the child. */
+/**
+ * Title-bar X on Windows: hide into the tray, but first tell the user (via a
+ * shell-drawn confirm, never a native dialog) that the tray icon and the dsh
+ * server both keep running, and how to actually quit. Cancel / Esc / backdrop
+ * leaves the window open.
+ */
+async function handleCloseButtonClick() {
+  if (tray === null) { reallyQuit(); return; }
+  if (loadCloseHintDisabled()) { hideToTray(); return; }
+  const answer = await askShellConfirm({
+    title: '窗口将隐藏到系统托盘',
+    detail: 'DSH 仍在后台运行。要彻底退出，请用标题栏的「关机」按钮或托盘菜单的「退出」。',
+    checkbox: { label: '不再提示', checked: false },
+    buttons: [
+      { label: '取消' },
+      { label: '最小化到托盘' }
+    ],
+    cancelIndex: 0,
+    // Persist the tick only when the window actually went to the tray
+    // (button index 1); cancel / Esc / backdrop leaves the hint enabled.
+    onCheckbox: (checked, clickedIndex) => {
+      if (clickedIndex === 1) persistCloseHintDisabled(checked);
+    }
+  });
+  if (answer === 1) hideToTray();
+}
+
+/**
+ * Truly quit (tray "退出" / File→退出 / title-bar 关机). before-quit cleans up
+ * the child. The tray icon is destroyed here so every exit path removes it
+ * immediately, instead of leaving a dead icon if teardown ever stalls.
+ */
 function reallyQuit() {
   quitting = true; // let the 'close' interceptor allow the window to actually close
+  if (tray !== null) {
+    try { tray.destroy(); } catch { /* already destroyed */ }
+    tray = null;
+  }
   app.quit();
+}
+
+// 关机 dialog preferences (userData/shutdown-prefs.json). The 关机 modal's
+// own 设置 panel is the only live-save path; the Pure page's 关机 section
+// saves via pure:set-setting instead. Keys are validated here.
+const SHUTDOWN_PREF_KEYS = ['ownedLocal', 'ownedRemote', 'externalLocal', 'externalRemote'];
+
+function shutdownPrefsFile() {
+  return path.join(app.getPath('userData'), 'shutdown-prefs.json');
+}
+
+function loadShutdownPrefs() {
+  const prefs = { ownedLocal: true, ownedRemote: false, externalLocal: false, externalRemote: false };
+  try {
+    const obj = JSON.parse(fs.readFileSync(shutdownPrefsFile(), 'utf8'));
+    if (obj && typeof obj === 'object') {
+      for (const key of SHUTDOWN_PREF_KEYS) if (typeof obj[key] === 'boolean') prefs[key] = obj[key];
+    }
+  } catch {
+    /* missing/invalid → built-in defaults */
+  }
+  return prefs;
+}
+
+function persistShutdownPrefs(prefs) {
+  if (!prefs || typeof prefs !== 'object') return;
+  const clean = {};
+  for (const key of SHUTDOWN_PREF_KEYS) {
+    clean[key] = typeof prefs[key] === 'boolean' ? prefs[key] : loadShutdownPrefs()[key];
+  }
+  try {
+    fs.writeFileSync(shutdownPrefsFile(), JSON.stringify(clean));
+  } catch {
+    /* best-effort persistence */
+  }
+}
+
+// Live saves from the 关机 modal's 设置 panel (4 quadrant default-checks).
+// The close hint is NOT edited here — the Pure page owns that toggle.
+function saveShutdownPanelPrefs(payload) {
+  persistShutdownPrefs(payload);
+  pushPureInfo(); // keep the Pure page's 关机 section toggles authoritative
+}
+
+// "不再提示" for the title-bar X (hide-to-tray) notice. Separate tiny file so it
+// stays independent of the shutdown default-check prefs. Disabled once the user
+// ticks the checkbox and confirms; re-enabled from the Pure page's 关机 section.
+function closeHintFile() {
+  return path.join(app.getPath('userData'), 'close-hint.json');
+}
+function loadCloseHintDisabled() {
+  try {
+    const obj = JSON.parse(fs.readFileSync(closeHintFile(), 'utf8'));
+    return Boolean(obj && obj.disabled === true);
+  } catch {
+    return false;
+  }
+}
+function persistCloseHintDisabled(disabled) {
+  try {
+    fs.writeFileSync(closeHintFile(), JSON.stringify({ disabled: Boolean(disabled) }));
+  } catch {
+    /* best-effort persistence */
+  }
+}
+
+/**
+ * Collect the DSH processes the shell knows about, for the 关机 dialog. Rows
+ * are { id: endpoint id, label, killable, prefKey }.
+ *
+ * Label quadrants = who started it × where it runs:
+ *  - 本端启动 = this shell spawned the process (childAlive).
+ *  - 外部启动 = everything else, including a local listener the shell proved
+ *    and reused (recoveryIdentity) and any endpoint it merely connects to.
+ *  - 本地 = the Windows / WSL endpoints on this machine (a WSL child is still
+ *    a process this machine owns, so WSL counts as 本地).
+ *  - 远程 = custom remote endpoints. The shell never starts them and cannot
+ *    reach their PIDs, so they are listed view-only (killable: false) and
+ *    「本端启动，远程」 never appears as a row.
+ * The modal's checkboxes send the selected ids back, which before-quit honors
+ * via shutdownKillSelection.
+ */
+function collectRunningDshProcs() {
+  const rows = [];
+  for (const ep of appState.endpoints) {
+    if (ep.kind === 'custom') {
+      if (ep.status === 'online') {
+        rows.push({ id: ep.id, label: `${ep.name}（外部启动，远程）`, killable: false, prefKey: 'externalRemote' });
+      }
+      continue;
+    }
+    if (ep.child !== null && ep.childAlive) {
+      rows.push({ id: ep.id, label: `${ep.name}（本端启动，本地） · PID ${ep.child.pid}`, killable: true, prefKey: 'ownedLocal' });
+    } else if (ep.recoveryIdentity && Number.isInteger(ep.recoveryIdentity.pid) && ep.recoveryIdentity.pid > 0) {
+      rows.push({ id: ep.id, label: `${ep.name}（外部启动，本地） · PID ${ep.recoveryIdentity.pid}`, killable: true, prefKey: 'externalLocal' });
+    } else if (ep.status === 'online') {
+      rows.push({ id: ep.id, label: `${ep.name}（外部启动，本地） · 未持有进程`, killable: false, prefKey: 'externalLocal' });
+    }
+  }
+  return rows;
+}
+
+/**
+ * Which endpoint processes before-quit may stop, set by the 关机 modal's
+ * checkboxes: null = no selection made (other exit paths → stop everything
+ * known, the historical behavior); a Set = stop ONLY the listed endpoints.
+ */
+let shutdownKillSelection = null;
+
+/**
+ * PROJECT RULE (user, 2026-09): this app must NEVER open a native dialog
+ * (dialog.showMessageBox / showMessageBoxSync / showErrorBox). Every
+ * confirmation is drawn by the shell itself, in the stretched menu view.
+ *
+ * Generic shell-drawn confirmation, Promise<number> resolving to the clicked
+ * button index. Dismissal (backdrop click, Escape, any menu close, or a
+ * missing window) resolves to `cancelIndex` so awaiting handlers always
+ * continue on their safe/cancel path. Buttons render inside the same card the
+ * 关机 modal uses (menu.html name:'confirm').
+ */
+let shellConfirm = null; // { resolve, cancelIndex, count }
+
+function askShellConfirm(opts) {
+  const o = opts || {};
+  const cancelIndex = Number.isInteger(o.cancelIndex) ? o.cancelIndex : 0;
+  return new Promise((resolve) => {
+    if (win === null || menuView === null || menuView.webContents.isDestroyed()) {
+      resolve(cancelIndex);
+      return;
+    }
+    // Never leave a previous confirm hanging.
+    if (shellConfirm !== null) {
+      const prev = shellConfirm;
+      shellConfirm = null;
+      prev.resolve(prev.cancelIndex);
+    }
+    const buttons = (Array.isArray(o.buttons) ? o.buttons : []).slice(0, 4);
+    shellConfirm = {
+      resolve,
+      cancelIndex,
+      count: buttons.length,
+      onCheckbox: typeof o.onCheckbox === 'function' ? o.onCheckbox : null
+    };
+    stretchMenuCard(); // raise to the top of the z-order, like the 关机 modal
+    menuView.webContents.send('menu:show', {
+      name: 'confirm',
+      title: String(o.title || ''),
+      detail: String(o.detail || ''),
+      checkbox: o.checkbox && typeof o.checkbox === 'object'
+        ? { label: String(o.checkbox.label || ''), checked: Boolean(o.checkbox.checked) }
+        : null,
+      buttons: buttons.map((b, i) => ({
+        index: i,
+        label: String((b && b.label) || `按钮${i + 1}`),
+        danger: Boolean(b && b.danger)
+      }))
+    });
+    openMenu = 'confirm';
+  });
+}
+
+/** Resolve any hanging confirm (menu dismissed by any path but a button). */
+function settleShellConfirm() {
+  if (shellConfirm === null) return;
+  const prev = shellConfirm;
+  shellConfirm = null;
+  prev.resolve(prev.cancelIndex);
+}
+
+/**
+ * Generic stretched-card modal (shutdown / settings): raise the menu view to
+ * the top of the z-order and stretch it over the whole content area, exactly
+ * like the 关机 modal does.
+ */
+function stretchMenuCard() {
+  win.contentView.removeChildView(menuView);
+  win.contentView.addChildView(menuView);
+  const [cw, ch] = win.getContentSize();
+  menuView.setBounds({ x: 0, y: TITLEBAR_HEIGHT, width: cw, height: Math.max(0, ch - TITLEBAR_HEIGHT) });
+}
+
+function loadSettings() {
+  const prefs = loadShutdownPrefs();
+  return {
+    promptOnClose: !loadCloseHintDisabled(),
+    defaultCheckOwnedLocal: prefs.ownedLocal,
+    defaultCheckOwnedRemote: prefs.ownedRemote,
+    defaultCheckExternalLocal: prefs.externalLocal,
+    defaultCheckExternalRemote: prefs.externalRemote
+  };
+}
+
+/** Keys accepted by pure:set-setting (the Pure page's 桌面端配置 switches). */
+const PURE_SETTING_KEYS = ['promptOnClose', 'defaultCheckOwnedLocal', 'defaultCheckOwnedRemote', 'defaultCheckExternalLocal', 'defaultCheckExternalRemote'];
+
+function applySetting(key, value) {
+  const checked = Boolean(value);
+  if (key === 'promptOnClose') { persistCloseHintDisabled(!checked); return; }
+  const map = {
+    defaultCheckOwnedLocal: 'ownedLocal',
+    defaultCheckOwnedRemote: 'ownedRemote',
+    defaultCheckExternalLocal: 'externalLocal',
+    defaultCheckExternalRemote: 'externalRemote'
+  };
+  const prefKey = map[key];
+  if (!prefKey) return;
+  const prefs = loadShutdownPrefs();
+  prefs[prefKey] = checked;
+  persistShutdownPrefs(prefs);
+}
+
+function showShutdownDialog() {
+  if (win === null || menuView === null || menuView.webContents.isDestroyed()) return;
+  settleShellConfirm(); // the shutdown card replaces any pending confirm
+  shutdownKillSelection = null; // fresh dialog; cancel/esc keeps default behavior
+  stretchMenuCard();
+  menuView.webContents.send('menu:show', {
+    name: 'shutdown',
+    title: '退出桌面端并清掉托盘图标',
+    processes: collectRunningDshProcs(),
+    defaultChecks: loadShutdownPrefs(),
+    note: '勾选的DSH进程将随桌面端一起退出'
+  });
+  openMenu = 'shutdown';
 }
 
 function createTray() {
@@ -2905,7 +3242,10 @@ function refreshTrayMenu() {
     { label: `重启 dsh 服务器${suffix}`, enabled, click: () => restartCurrentPageServer() },
     { label: `关闭 dsh 服务器${suffix}`, enabled, click: () => stopCurrentPageServer() },
     { type: 'separator' },
-    { label: '退出', click: () => reallyQuit() }
+    { label: '桌面端配置', click: () => { showWindow(); enterPureView(); } },
+    // Same shell-drawn 关机 dialog as the title-bar button: one exit semantic
+    // for both entry points (process checkboxes + tray cleanup).
+    { label: '退出', click: () => showShutdownDialog() }
   ]));
 }
 
@@ -2982,6 +3322,8 @@ function menuItems() {
       { id: 'open-external', label: `在系统浏览器中打开${pageSuffix}`, enabled: pageUrl !== null },
       { type: 'separator' },
       { id: 'hide-to-tray', label: '最小化到托盘', enabled: true },
+      { type: 'separator' },
+      { id: 'desktop-config', label: '桌面端配置', enabled: true },
       { id: 'quit', label: '退出', accelerator: accText('CmdOrCtrl+Q'), enabled: true }
     ],
     view: [
@@ -3035,7 +3377,17 @@ const menuActions = {
   'theme-light': () => setThemeSource('light'),
   'theme-dark': () => setThemeSource('dark'),
   'restart-current': () => restartCurrentPageServer(),
-  'stop-current': () => stopCurrentPageServer()
+  'stop-current': () => stopCurrentPageServer(),
+  'desktop-config': () => enterPureView(),
+  // 关机 confirmation modal (shell-drawn, see showShutdownDialog / menu.html):
+  // the modal sends back the checked endpoint ids; before-quit stops only
+  // those. A malformed/absent payload keeps the default stop-everything plan.
+  'shutdown-quit': (payload) => {
+    if (Array.isArray(payload)) {
+      shutdownKillSelection = new Set(payload.filter((x) => typeof x === 'string'));
+    }
+    reallyQuit();
+  }
 };
 
 /** Shadow margin: the view extends this far left/right/below the box. */
@@ -3045,6 +3397,7 @@ const MENU_SHADOW = 6;
 function openMenuAt(name, relLeft) {
   if (win === null || menuView === null) return;
   if (!['dsh', 'file', 'view', 'server'].includes(name)) return;
+  settleShellConfirm(); // opening a dropdown over a pending confirm cancels it
   // Ensure menuView is on top of all other views (z-order).
   win.contentView.removeChildView(menuView);
   win.contentView.addChildView(menuView);
@@ -3072,6 +3425,7 @@ function openMenuAt(name, relLeft) {
 
 /** Hide the open menu. */
 function closeMenu() {
+  settleShellConfirm(); // a dismissed confirm is a cancel, never a hang
   if (openMenu === null) return;
   openMenu = null;
   if (menuView !== null && !menuView.webContents.isDestroyed()) {
@@ -3134,7 +3488,11 @@ function buildAppMenu() {
   });
   template.push({
     label: '文件',
-    submenu: [{ label: `在系统浏览器中打开${suffix}`, enabled: browserUrl !== null, click: () => menuActions['open-external']() }]
+    submenu: [
+      { label: `在系统浏览器中打开${suffix}`, enabled: browserUrl !== null, click: () => menuActions['open-external']() },
+      { type: 'separator' },
+      { label: '桌面端配置', accelerator: 'CmdOrCtrl+,', click: () => menuActions['desktop-config']() }
+    ]
   });
   template.push({
     label: '服务器',
@@ -3207,8 +3565,34 @@ function isMenuSender(event) {
   return event.sender.getURL() === pathToFileURL(path.join(__dirname, 'menu.html')).href;
 }
 
-ipcMain.on('menu:action', (event, id) => {
+ipcMain.on('menu:action', (event, id, payload) => {
   if (!isMenuSender(event)) return;
+  // Generic shell-drawn confirm button (askShellConfirm): resolve the waiting
+  // promise with the clicked index BEFORE the shared closeMenu() would settle
+  // it as a cancel.
+  if (id === 'confirm-button') {
+    const pending = shellConfirm;
+    shellConfirm = null;
+    closeMenu();
+    if (pending) {
+      const index = payload && typeof payload.index === 'number' ? payload.index : pending.cancelIndex;
+      const idx = Number.isInteger(index) ? index : pending.cancelIndex;
+      // Optional card checkbox (e.g. 不再提示): hand the final state plus the
+      // clicked button to the asker BEFORE resolving, so it can decide whether
+      // the tick counts (convention: only when the action button was pressed).
+      if (pending.onCheckbox !== null && payload && typeof payload.checked === 'boolean') {
+        try { pending.onCheckbox(payload.checked, idx); } catch { /* best-effort */ }
+      }
+      pending.resolve(idx);
+    }
+    return;
+  }
+  // The 关机 modal's default-check settings persist live while the card stays
+  // open, so they are handled before the shared closeMenu().
+  if (id === 'shutdown-prefs') {
+    saveShutdownPanelPrefs(payload);
+    return;
+  }
   closeMenu();
   // Endpoint entries (页面 menu): open that endpoint's dsh web — reveal the
   // existing session if it's already showing & reachable, otherwise connect
@@ -3220,7 +3604,7 @@ ipcMain.on('menu:action', (event, id) => {
   const action = menuActions[id];
   if (action) {
     try {
-      action();
+      action(payload);
     } catch {
       /* a bad action must never crash the shell */
     }
@@ -3238,11 +3622,16 @@ ipcMain.on('titlebar:window-control', (_event, action) => {
       if (win.isMaximized()) win.unmaximize();
       else win.maximize();
     } else if (action === 'close') {
-      // X hides into the tray (server keeps running); only quit via tray/退出.
-      if (tray !== null) hideToTray();
-      else reallyQuit();
+      // X hides into the tray (server keeps running) behind a shell-drawn
+      // notice; only quit via tray 退出 / title-bar 关机. No tray → real quit.
+      handleCloseButtonClick();
     } else if (action === 'open-browser') {
       if (appState.url !== null) openExternalSafely(appState.url);
+    } else if (action === 'quit') {
+      // 关机: full exit (unlike X, which only hides into the tray), behind a
+      // shell-drawn confirmation that lists the currently known DSH processes.
+      // reallyQuit() removes the tray icon as part of the exit.
+      showShutdownDialog();
     }
   } catch {
     /* a window-control hiccup must never crash the shell */
@@ -3334,6 +3723,20 @@ async function runStartupPreference() {
 
 /** Snapshot of state for the Pure page (handled so the renderer can await). */
 ipcMain.handle('pure:get-info', () => buildPureInfo());
+
+// 桌面端配置 switches (Pure page 关机 section). Keys are whitelisted; values
+// coerced to boolean; push-back keeps the page's toggles authoritative.
+ipcMain.handle('pure:set-setting', (event, key, value) => {
+  if (!isPureSender(event)) return { ok: false, error: 'unavailable' };
+  if (typeof key !== 'string' || PURE_SETTING_KEYS.indexOf(key) === -1) return { ok: false, error: 'unknown setting' };
+  try {
+    applySetting(key, Boolean(value));
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+  pushPureInfo();
+  return { ok: true };
+});
 
 ipcMain.handle('pure:set-startup-page', (event, page) => {
   if (!isPureSender(event) || !STARTUP_PAGES.has(page)) return { ok: false, error: 'unavailable' };
@@ -3842,12 +4245,13 @@ ipcMain.handle('router:windows-force-start', async (event) => {
       }
       return { ok: false, error: '无法确认当前监听者是需要认证的 DSH，未结束任何进程' };
     }
-    const answer = await dialog.showMessageBox(win, {
-      type: 'warning', buttons: ['取消', '停止并启动'], defaultId: 0, cancelId: 0,
-      message: '强制停止已运行的 DSH、 中断当前连接并重新启动？',
-      detail: '仅会停止已核验的本机 DSH 进程；取消不会更改任何进程。'
+    const answer = await askShellConfirm({
+      title: '强制停止已运行的 DSH、 中断当前连接并重新启动？',
+      detail: '仅会停止已核验的本机 DSH 进程；取消不会更改任何进程。',
+      buttons: [{ label: '取消' }, { label: '停止并启动', danger: true }],
+      cancelIndex: 0
     });
-    if (!answer || answer.response !== 1) return { ok: false, cancelled: true };
+    if (answer !== 1) return { ok: false, cancelled: true };
     if (!isLocalRouterSender(event) || getEndpoint('local') !== ep || appState.currentPage !== 'local' ||
       ep.port !== expectedPort || ep._connectSequence !== sequence || ep._windowsAuthRequired !== true) {
       return { ok: false, error: '页面或监听状态已变化，未结束任何进程' };
@@ -4409,12 +4813,13 @@ async function verifyReusedWindowsAuthListener(ep) {
 async function confirmStopReusedWindows(ep, sequence, expectedPage, action = 'stop') {
   const first = await verifyReusedWindowsAuthListener(ep);
   if (!first) return { ok: false, error: '无法确认当前监听者是认证中的 DSH，未结束任何进程' };
-  const answer = await dialog.showMessageBox(win, {
-    type: 'warning', buttons: ['取消', action === 'restart' ? '停止并重新启动' : '停止外部 DSH'], defaultId: 0, cancelId: 0,
-    message: action === 'restart' ? '停止外部手动启动的 DSH 并重新启动？' : '停止外部手动启动的 DSH？',
-    detail: '这会中断当前连接。仅会停止已核验的本机 DSH 进程；取消不会更改任何进程。'
+  const answer = await askShellConfirm({
+    title: action === 'restart' ? '停止外部手动启动的 DSH 并重新启动？' : '停止外部手动启动的 DSH？',
+    detail: '这会中断当前连接。仅会停止已核验的本机 DSH 进程；取消不会更改任何进程。',
+    buttons: [{ label: '取消' }, { label: action === 'restart' ? '停止并重新启动' : '停止外部 DSH', danger: true }],
+    cancelIndex: 0
   });
-  if (!answer || answer.response !== 1) return { ok: false, cancelled: true };
+  if (answer !== 1) return { ok: false, cancelled: true };
   if (getEndpoint(ep.id) !== ep || appState.currentPage !== expectedPage || ep._connectSequence !== sequence || ep.port !== first.configuredPort || (ep.authUrl || ep.url) !== first.runtimeUrl || !isReusedWindowsAuthEndpoint(ep)) {
     return { ok: false, error: '页面或连接状态已变化，未结束任何进程' };
   }
@@ -4709,7 +5114,10 @@ let quitting = false;
 let restarting = false;
 
 function fatal(message) {
-  dialog.showErrorBox('DSH Desktop Pure', message);
+  // Never a native dialog (project rule): the shell may be too broken to draw
+  // a modal here, so report on stderr and exit; the OS shows the console in
+  // dev, and logs survive for debugging.
+  console.error('[DSH Desktop Pure] FATAL: ' + message);
   app.exit(1);
 }
 
@@ -4799,12 +5207,19 @@ if (!app.requestSingleInstanceLock()) {
 
 app.on('before-quit', () => {
   quitting = true;
-  // A normal exit stops only the listener still proven to match the encrypted
-  // recovery record. Its credential is removed only after that succeeds.
-  stopWindowsRecoveryOnQuit();
+  // shutdownKillSelection: null (any exit path other than the 关机 modal, or a
+  // malformed payload) = stop everything the shell owns, as always. A Set from
+  // the modal = stop ONLY the endpoints the user left checked.
+  const killAll = shutdownKillSelection === null;
+  // The encrypted recovery record belongs to the endpoint carrying the
+  // matching recoveryIdentity; unchecking it leaves the external DSH (and its
+  // recoverable credential) untouched.
+  const killRecovery = killAll ||
+    appState.endpoints.some((ep) => ep.recoveryIdentity && shutdownKillSelection.has(ep.id));
+  if (killRecovery) stopWindowsRecoveryOnQuit();
   // Kill every endpoint child we spawned (local and WSL alike).
   for (const ep of appState.endpoints) {
-    if (ep.child !== null) killChild(ep.child);
+    if (ep.child !== null && (killAll || shutdownKillSelection.has(ep.id))) killChild(ep.child);
   }
   // Destroy all endpoint views.
   for (const v of Object.values(appState.views)) {

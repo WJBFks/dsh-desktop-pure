@@ -132,10 +132,10 @@ async function handlerCases() {
       isLocalRouterSender: () => true, isWindowsBusy: () => false,
       getEndpoint: () => ep,
       verifyWindowsAuthRequiredListener: async () => (options.verify || [{ pid: 41, creationTime: 'a', port: 3080 }, { pid: 41, creationTime: 'a', port: 3080 }])[verifyIndex++] || null,
-      dialog: { showMessageBox: async () => {
+      askShellConfirm: async () => {
         if (options.changePage) state.currentPage = 'pure';
-        return { response: options.response == null ? 1 : options.response };
-      } },
+        return options.response == null ? 1 : options.response;
+      },
       forceKillPidAsync: async (pid) => { kills += 1; assert.equal(pid, 41); return options.kill !== false; },
       waitForEndpointPortFree: async () => {
         if (options.changeSequenceDuringWait) ep._connectSequence += 1;
@@ -188,7 +188,7 @@ async function handlerCases() {
     pushPureInfo: () => {}, setStatus: () => {}, refreshDshMenu: () => {}, bindChildExit: () => {}, showWebOnly: () => {}, sameOrigin: () => false,
     isCurrentEndpointAttempt: undefined,
     forceKillPidAsync: async () => { throw new Error('free path must not kill'); }, waitForEndpointPortFree: async () => true,
-    dialog: { showMessageBox: async () => ({ response: 0 }) }, pushWindowsStatus: () => {}, detectWindowsEndpoint: () => Promise.resolve()
+    askShellConfirm: async () => 0, pushWindowsStatus: () => {}, detectWindowsEndpoint: () => Promise.resolve()
   });
   vm.runInContext([
     extract('resolveServerFor'), extract('connectEndpoint'), extract('isCurrentEndpointAttempt'), extract('connectEndpointAttempt'),
@@ -257,7 +257,7 @@ async function handlerCases() {
       appState: state, process: { platform: 'win32' },
       getEndpoint: () => reused, isReusedWindowsAuthEndpoint: () => true,
       verifyReusedWindowsAuthListener: async () => ({ pid: 51, creationTime: 'same', port: 3080, configuredPort: 3080, runtimeUrl: reused.authUrl }),
-      dialog: { showMessageBox: async () => { if (change === 'page') state.currentPage = 'pure'; if (change === 'seq') reused._connectSequence += 1; return { response: change === 'cancel' ? 0 : 1 }; } },
+      askShellConfirm: async () => { if (change === 'page') state.currentPage = 'pure'; if (change === 'seq') reused._connectSequence += 1; return change === 'cancel' ? 0 : 1; },
       win: {}, forceKillPidAsync: async (pid) => { kills += 1; assert.equal(pid, 51); return true; }
     });
     const result = await confirmed.confirmStopReusedWindows(reused, 5, 'local');

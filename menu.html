@@ -150,21 +150,416 @@
       height: 1px;
       background: var(--menu-sep);
     }
+
+    /* Modal confirmation card (关机 dialog). The view is stretched over the
+       whole content area; #menu stays hidden and the backdrop + card are
+       drawn here. Backdrop clicks / Escape dismiss via the shared close path. */
+    #modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.35);
+      display: none;
+    }
+    #modal-backdrop.open { display: block; }
+    #modal-card {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      width: min(480px, calc(100% - 48px));
+      box-sizing: border-box;
+      background: var(--menu-bg);
+      color: var(--menu-fg);
+      border-radius: 14px;
+      padding: 24px 26px;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35), 0 0 3px rgba(0, 0, 0, 0.2);
+      font-size: 14px;
+    }
+    #modal-title {
+      margin: 0 0 16px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    #modal-procs-label {
+      color: var(--menu-fg-dim);
+      margin: 0 0 4px;
+    }
+    #modal-procs {
+      margin: 0 0 10px;
+      padding: 0;
+      list-style: none;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+    #modal-procs li {
+      padding: 0;
+    }
+    #modal-procs li.empty {
+      color: var(--menu-fg-dim);
+      padding: 3px 0;
+    }
+    /* Checkbox row: whole row is the click target, like native list pickers. */
+    #modal-procs label.proc {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 5px 3px;
+      cursor: default;
+      border-radius: 6px;
+    }
+    #modal-procs label.proc:hover { background: var(--menu-hover); }
+    #modal-procs input[type='checkbox'] {
+      margin: 0;
+      flex: 0 0 auto;
+      accent-color: var(--menu-radio);
+    }
+    #modal-procs label.proc .txt {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    #modal-procs li.not-killable label.proc {
+      opacity: 0.55;
+    }
+    /* 设置 card rows: same look as the shutdown process rows. */
+    #settings-list {
+      margin: 0 0 16px;
+      padding: 0;
+    }
+    #settings-list label.proc {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 5px 3px;
+      cursor: default;
+      border-radius: 6px;
+    }
+    #settings-list label.proc:hover { background: var(--menu-hover); }
+    #settings-list input[type='checkbox'] {
+      margin: 0;
+      flex: 0 0 auto;
+      accent-color: var(--menu-radio);
+    }
+    #settings-list label.proc .txt {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    #modal-note {
+      margin: 0 0 16px;
+      color: #e81123;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    @media (prefers-color-scheme: dark) {
+      #modal-note { color: #f87171; }
+    }
+    /* Body text of the generic shell confirm card (name:'confirm'). */
+    #modal-detail {
+      margin: 0 0 18px;
+      color: var(--menu-fg-dim);
+      font-size: 13px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    #confirm-buttons {
+      display: inline-flex;
+      gap: 8px;
+    }
+    /* Optional opt-out row on the generic confirm card (e.g. 不再提示). */
+    #confirm-checkbox {
+      margin: -8px 0 16px;
+    }
+    #confirm-checkbox label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: default;
+      font-size: 13px;
+      color: var(--menu-fg-dim);
+      border-radius: 6px;
+      padding: 3px 5px;
+    }
+    #confirm-checkbox label:hover { background: var(--menu-hover); color: var(--menu-fg); }
+    #confirm-checkbox input[type='checkbox'] {
+      margin: 0;
+      accent-color: var(--menu-radio);
+    }
+    #modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    #modal-actions button {
+      font-family: inherit;
+      font-size: 14px;
+      padding: 6px 20px;
+      border-radius: 7px;
+      border: 1px solid var(--menu-sep);
+      background: transparent;
+      color: var(--menu-fg);
+      cursor: default;
+    }
+    #modal-actions button:hover { background: var(--menu-hover); }
+    #modal-actions button.danger {
+      background: #e81123;
+      border-color: #e81123;
+      color: #fff;
+    }
+    #modal-actions button.danger:hover { background: #c50f1e; }
+    /* Collapsible 默认勾选 settings row inside the card. Toggle button sits on
+       the actions line (left); the panel expands above it. */
+    #modal-settings-toggle {
+      margin-right: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--menu-fg-dim);
+    }
+    #modal-settings-toggle:hover { color: var(--menu-fg); }
+    #modal-settings-toggle .chev { transition: transform 0.15s ease; font-size: 10px; }
+    #modal-settings-toggle.open .chev { transform: rotate(180deg); }
+    #modal-settings {
+      display: none;
+      margin: -4px 0 14px;
+      padding: 10px 12px;
+      border: 1px solid var(--menu-sep);
+      border-radius: 9px;
+    }
+    #modal-settings.open { display: block; }
+    #modal-settings label.set {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 4px 2px;
+      cursor: default;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    #modal-settings label.set:hover { background: var(--menu-hover); }
+    #modal-settings input[type='checkbox'] {
+      margin: 0;
+      flex: 0 0 auto;
+      accent-color: var(--menu-radio);
+    }
   </style>
 </head>
 <body>
   <div id="menu"></div>
+  <div id="modal-backdrop">
+    <div id="modal-card">
+      <h2 id="modal-title"></h2>
+      <p id="modal-procs-label">同时关闭以下DSH进程：</p>
+      <ul id="modal-procs"></ul>
+      <p id="modal-note"></p>
+      <p id="modal-detail"></p>
+      <p id="confirm-checkbox" hidden><label><input type="checkbox" id="confirm-checkbox-box" /><span id="confirm-checkbox-label"></span></label></p>
+      <div id="settings-list" hidden></div>
+      <div id="modal-settings">
+        <label class="set"><input type="checkbox" data-pref="ownedLocal" /><span>默认勾选本端启动的本地DSH进程</span></label>
+        <label class="set"><input type="checkbox" data-pref="ownedRemote" /><span>默认勾选本端启动的远程DSH进程</span></label>
+        <label class="set"><input type="checkbox" data-pref="externalLocal" /><span>默认勾选外部启动的本地DSH进程</span></label>
+        <label class="set"><input type="checkbox" data-pref="externalRemote" /><span>默认勾选外部启动的远程DSH进程</span></label>
+      </div>
+      <div id="modal-actions">
+        <button id="modal-settings-toggle" type="button">设置<span class="chev">▾</span></button>
+        <span id="confirm-buttons"></span>
+        <button id="modalCancel" type="button">取消</button>
+        <button id="modalConfirm" type="button" class="danger">退出</button>
+      </div>
+    </div>
+  </div>
   <script>
     (function () {
       var menuEl = document.getElementById('menu');
+      var backdropEl = document.getElementById('modal-backdrop');
       var api = window.dshMenu;
 
       function clear() {
         menuEl.innerHTML = '';
+        menuEl.style.display = '';
+        backdropEl.classList.remove('open');
+      }
+
+      // The card serves two modes (shutdown checklist / generic confirm); each
+      // render hides the other mode's elements.
+      function setDisplay(id, show) {
+        document.getElementById(id).style.display = show ? '' : 'none';
+      }
+
+      // Generic shell confirm (askShellConfirm in main.js): title + detail +
+      // caller-provided buttons. A click sends ('confirm-button', {index});
+      // backdrop / Escape dismiss = the shell-side cancel index.
+      function renderConfirm(data) {
+        resetCard();
+        setDisplay('modal-detail', true);
+        setDisplay('confirm-buttons', true);
+        document.getElementById('modal-title').textContent = data.title || '';
+        document.getElementById('modal-detail').textContent = data.detail || '';
+        // Optional opt-out row. Only shown when the asker supplied a checkbox.
+        var cbWrap = document.getElementById('confirm-checkbox');
+        var cbBox = document.getElementById('confirm-checkbox-box');
+        if (data.checkbox && typeof data.checkbox === 'object') {
+          document.getElementById('confirm-checkbox-label').textContent = data.checkbox.label || '';
+          cbBox.checked = Boolean(data.checkbox.checked);
+          cbWrap.hidden = false;
+        } else {
+          cbBox.checked = false;
+          cbWrap.hidden = true;
+        }
+        var box = document.getElementById('confirm-buttons');
+        box.innerHTML = '';
+        var buttons = Array.isArray(data.buttons) ? data.buttons : [];
+        buttons.forEach(function (b) {
+          if (!b || typeof b.index !== 'number') return;
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = b.label || '';
+          if (b.danger) btn.className = 'danger';
+          btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            if (api) {
+              var payload = { index: b.index };
+              if (!cbWrap.hidden) payload.checked = cbBox.checked;
+              api.action('confirm-button', payload);
+            }
+          });
+          box.appendChild(btn);
+        });
+        backdropEl.classList.add('open');
+      }
+
+      // Default-check preferences for the four quadrants (persisted by the
+      // shell in shutdown-prefs.json). Replaced on every dialog show.
+      var shutdownDefaults = { ownedLocal: true, ownedRemote: false, externalLocal: false, externalRemote: false };
+
+      // Reset the whole card so shutdown / confirm / settings modes never leak
+      // elements into each other; each renderer turns on only what it needs.
+      function resetCard() {
+        menuEl.style.display = 'none';
+        setDisplay('modal-procs-label', false);
+        setDisplay('modal-procs', false);
+        setDisplay('modal-note', false);
+        setDisplay('modal-settings', false);
+        setDisplay('modal-settings-toggle', false);
+        setDisplay('modalCancel', false);
+        setDisplay('modalConfirm', false);
+        setDisplay('modal-detail', false);
+        setDisplay('confirm-buttons', false);
+        document.getElementById('confirm-checkbox').hidden = true;
+        document.getElementById('settings-list').hidden = true;
+        document.getElementById('confirm-buttons').innerHTML = '';
+      }
+
+      // Apply one quadrant's default to the process rows that belong to it and
+      // are still enabled (rows of other quadrants keep any manual choice).
+      function applyShutdownDefaults(pref) {
+        document.getElementById('modal-procs')
+          .querySelectorAll('input[type="checkbox"]:not(:disabled)')
+          .forEach(function (b) {
+            if (!pref || b.dataset.pref === pref) b.checked = shutdownDefaults[b.dataset.pref] === true;
+          });
+      }
+
+      function renderShutdown(data) {
+        resetCard();
+        // The view is stretched over the whole content area now: the #menu
+        // box (opaque --menu-bg, sized to the view) MUST be hidden, or it
+        // paints a full-window sheet over the page ("white background").
+        setDisplay('modal-procs-label', true);
+        setDisplay('modal-procs', true);
+        setDisplay('modal-note', true);
+        setDisplay('modal-settings-toggle', true);
+        setDisplay('modalCancel', true);
+        setDisplay('modalConfirm', true);
+        setDisplay('modal-settings', true);
+        var procs = Array.isArray(data.processes) ? data.processes : [];
+        document.getElementById('modal-title').textContent = data.title || '';
+        if (data.defaultChecks && typeof data.defaultChecks === 'object') {
+          Object.keys(shutdownDefaults).forEach(function (k) {
+            if (typeof data.defaultChecks[k] === 'boolean') shutdownDefaults[k] = data.defaultChecks[k];
+          });
+        }
+        // Fresh dialog each time: the settings panel starts collapsed.
+        document.getElementById('modal-settings').classList.remove('open');
+        document.getElementById('modal-settings-toggle').classList.remove('open');
+        var setBoxes = document.getElementById('modal-settings').querySelectorAll('input[type="checkbox"]');
+        setBoxes.forEach(function (b) { b.checked = shutdownDefaults[b.dataset.pref] === true; });
+        var list = document.getElementById('modal-procs');
+        list.innerHTML = '';
+        if (procs.length === 0) {
+          var li = document.createElement('li');
+          li.className = 'empty';
+          li.textContent = '（无）';
+          list.appendChild(li);
+        } else {
+          procs.forEach(function (p) {
+            if (!p || typeof p.label !== 'string') return;
+            var li = document.createElement('li');
+            var lab = document.createElement('label');
+            lab.className = 'proc';
+            var box = document.createElement('input');
+            box.type = 'checkbox';
+            box.dataset.id = String(p.id || '');
+            box.dataset.pref = String(p.prefKey || '');
+            box.checked = p.killable !== false && shutdownDefaults[box.dataset.pref] === true;
+            if (p.killable === false) {
+              box.disabled = true;
+              li.className = 'not-killable';
+            }
+            var txt = document.createElement('span');
+            txt.className = 'txt';
+            txt.textContent = p.label;
+            lab.appendChild(box);
+            lab.appendChild(txt);
+            li.appendChild(lab);
+            list.appendChild(li);
+          });
+        }
+        document.getElementById('modal-note').textContent = data.note || '';
+        backdropEl.classList.add('open');
+      }
+
+      // 设置 card: checkbox rows from data.items. Each change persists live
+      // via 'settings-set' (the shell keeps the card open); 完成 just closes.
+      function renderSettings(data) {
+        resetCard();
+        var list = document.getElementById('settings-list');
+        list.innerHTML = '';
+        list.hidden = false;
+        (Array.isArray(data.items) ? data.items : []).forEach(function (it) {
+          if (!it || typeof it.key !== 'string') return;
+          var lab = document.createElement('label');
+          lab.className = 'proc';
+          var box = document.createElement('input');
+          box.type = 'checkbox';
+          box.dataset.key = it.key;
+          box.checked = it.checked === true;
+          var txt = document.createElement('span');
+          txt.className = 'txt';
+          txt.textContent = it.label || '';
+          lab.appendChild(box);
+          lab.appendChild(txt);
+          list.appendChild(lab);
+        });
+        var boxWrap = document.getElementById('confirm-buttons');
+        setDisplay('confirm-buttons', true);
+        var done = document.createElement('button');
+        done.type = 'button';
+        done.textContent = data.doneLabel || '完成';
+        done.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (api) api.close();
+        });
+        boxWrap.appendChild(done);
+        backdropEl.classList.add('open');
       }
 
       function render(data) {
-        if (!data || !Array.isArray(data.items)) return;
+        if (!data) return;
+        if (data.name === 'shutdown') { renderShutdown(data); return; }
+        if (data.name === 'confirm') { renderConfirm(data); return; }
+        if (data.name === 'settings') { renderSettings(data); return; }
+        if (!Array.isArray(data.items)) return;
         clear();
         data.items.forEach(function (it) {
           if (!it) return;
@@ -215,11 +610,50 @@
       if (api) {
         api.onShow(render);
         api.onHide(clear);
+        // Modal buttons: cancel dismisses, confirm sends the shutdown action.
+        document.getElementById('modalCancel').addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (api) api.close();
+        });
+        document.getElementById('modalConfirm').addEventListener('click', function (e) {
+          e.stopPropagation();
+          // Checked (killable) endpoint ids -> before-quit stops exactly these.
+          var ids = [];
+          document.getElementById('modal-procs')
+            .querySelectorAll('input[type="checkbox"]:checked:not(:disabled)')
+            .forEach(function (b) { if (b.dataset.id) ids.push(b.dataset.id); });
+          if (api) api.action('shutdown-quit', ids);
+        });
+        // 设置 disclosure: expand / collapse the default-check panel.
+        document.getElementById('modal-settings-toggle').addEventListener('click', function (e) {
+          e.stopPropagation();
+          var panel = document.getElementById('modal-settings');
+          var open = panel.classList.toggle('open');
+          e.currentTarget.classList.toggle('open', open);
+        });
+        // Default-check changes persist immediately (the shell handles
+        // 'shutdown-prefs' without closing the dialog) and re-apply to the
+        // process rows that are still enabled.
+        document.getElementById('modal-settings').addEventListener('change', function (e) {
+          var box = e.target;
+          if (!box || box.type !== 'checkbox' || !box.dataset.pref) return;
+          shutdownDefaults[box.dataset.pref] = box.checked;
+          applyShutdownDefaults(box.dataset.pref);
+          if (api) api.action('shutdown-prefs', Object.assign({}, shutdownDefaults));
+        });
+        // 设置 card: every checkbox change persists live (card stays open).
+        document.getElementById('settings-list').addEventListener('change', function (e) {
+          var box = e.target;
+          if (!box || box.type !== 'checkbox' || !box.dataset.key) return;
+          if (api) api.action('settings-set', { key: box.dataset.key, checked: box.checked });
+        });
       }
 
-      // Click anywhere that is not a menu item (the box padding, or the
-      // transparent shadow margin the view extends into) -> dismiss.
+      // Click anywhere that is not a menu item (the box padding, the
+      // transparent shadow margin, or the modal backdrop) -> dismiss.
+      // Clicks inside the modal card itself must not dismiss it.
       document.body.addEventListener('click', function (e) {
+        if (e.target.closest('#modal-card')) return;
         if (api && !e.target.closest('.dd-item')) api.close();
       });
 

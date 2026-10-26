@@ -8,6 +8,33 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow
 
 ---
 
+## [0.5.0] — 2026-10-14
+
+### Added
+
+- **Title-bar shutdown button**: placed right of the browser button and left of minimize. Opens a shell-drawn dialog titled "退出桌面端并清掉托盘图标" (Quit the desktop shell and clear the tray icon) listing running DSH processes in four quadrants (shell-started / externally-started × local / remote; local covers Windows and WSL, remote means custom remote endpoints), each with a checkbox, plus a red note "勾选的DSH进程将随桌面端一起退出" (checked processes exit with the shell). Only checked processes are terminated; other exit paths (tray Quit) keep stopping everything. Remote endpoints are listed but not checkable — the shell holds only an HTTP relationship with them, never their process handles.
+- **Shutdown default-check settings**: the dialog embeds a collapsed 设置 panel with four per-quadrant "default-check" toggles, persisted to userData (`shutdown-prefs.json`), saved live, and re-applied only to rows of the changed quadrant. "Default-check shell-started local DSH processes" is on by default; the rest are off.
+- **Desktop Configuration → Shutdown section**: the shell settings page gains a 关机 (Shutdown) sidebar section with five switches — close-button notice on/off plus the four shutdown default-check quadrants. This is the single editing entry for shell settings, with a whitelisted key set and snapshot push-back (failed saves revert automatically).
+- **Close-button notice with "don't ask again"**: clicking the window X now shows a shell-drawn notice "窗口将隐藏到系统托盘" (the window hides into the system tray) with a 不再提示 (don't show again) checkbox (unchecked by default, persisted only when 最小化到托盘 is clicked) and 取消 / 最小化到托盘 buttons. With the hint disabled the X hides straight to the tray; re-enable it in the Shutdown settings section. Without a tray, X quits for real.
+- **Windows recovery self-heal**: when a saved token recovery credential fails verification (e.g. the port listener can no longer be proven to be the old DSH), startup no longer sticks on the "credential unverifiable" guide. The shell first confirms the listener really is the old DSH (port-owner lookup plus command-line DSH signature, including bare `web` processes without `--port`), and only then terminates it, waits up to 8 s for the port to free, and starts a fresh instance. Unconfirmed or foreign listeners are never touched; the original guide is kept.
+- **Startup overlay on shell pages**: startup progress messages ("checking dsh server", "starting dsh server") now render on the Desktop Configuration page too, and the overlay dismisses correctly with 跳过引导, instead of only working on endpoint pages.
+- **`AGENTS.md` repository guidance**: hard constraints (never use system dialogs; keep the `taskkill /T /F` whole-tree kill strategy — `/T` also terminates every descendant of the target, an accepted consequence), verification routines, and restart/forensics discipline.
+- **Shutdown UI and self-heal regression tests**: confirm-card/shutdown coverage added to `selftest:titlebar` (button order, shell-drawn confirm, process checkboxes, settings chain, native-dialog ban guard); `selftest:windows` gained recovery self-heal scenarios (bare `web` command-line confirmation, sticky-listener 8 s timeout); `selftest-windows-auth` mocks the shell confirm instead of the native message box.
+
+### Changed
+
+- **Native dialogs banned project-wide**: Electron's `dialog` module is no longer imported in main.js (making any call impossible). Port conflicts, force-start confirmation, stop/reuse confirmation for local DSH, shutdown and close prompts all use the shell-drawn confirm card (stretched `menu.html` card + a `confirm-button` IPC channel supporting an optional checkbox; Promise resolves to the clicked button index). A self-test guard fails if any `dialog.show*` call or import returns to main.js; fatal errors log to the console and exit without opening a window.
+- **Tray quit unified with the shutdown button**: the tray menu 退出 opens the same shutdown dialog (process checkboxes included); every exit path destroys the tray icon instead of leaving it behind.
+- **Single settings entry**: the Desktop Configuration page is the only place to edit shell settings; no separate settings window or settings card was added.
+
+### Fixed
+
+- **Missing tray in packaged builds**: the electron-builder `build.files` whitelist never included the `build/` icon directory since the initial v0.1.0 release, so packaged apps had no `icon.ico` / `icon-256.png`, `new Tray` failed silently, and hide-to-tray degraded with it. Both icon files are now packaged. Every installed release 0.1.0–0.4.0 was affected; only source runs had a tray.
+- Transient failures verifying the recovery credential (port-owner lookup unavailable) no longer abandon reuse outright; after the old DSH is confirmed, the shell restarts it instead of asking the user to kill processes manually and retry.
+- **File preview "文件资源服务不可用"**: the shell now registers `dsh-resource` as a privileged standard scheme before app ready. This shell's Electron 31 (Chromium 124, before the URL-parsing change) left `hostname` empty for unregistered non-special schemes, and DSH's client-resource registry routes providers by hostname — so every `dsh-resource://file/…` record stayed at status `none` and the right-dock file preview never loaded. The registration only fixes URL parsing; nothing loads through the scheme.
+
+---
+
 ## [0.4.0] — 2026-09-08
 
 ### Changed

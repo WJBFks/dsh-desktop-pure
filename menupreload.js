@@ -25,8 +25,9 @@ contextBridge.exposeInMainWorld('dshMenu', {
       }
     });
   },
-  action(id) {
-    ipcRenderer.send('menu:action', String(id));
+  action(id, payload) {
+    // Optional structured payload (the 关机 modal sends the checked ids array).
+    ipcRenderer.send('menu:action', String(id), payload);
   },
   close() {
     ipcRenderer.send('menu:close');

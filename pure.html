@@ -824,6 +824,13 @@
             </svg>
             <span>DSH Web</span>
           </button>
+          <button class="nav-cell" data-section="shutdown" type="button">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round">
+              <path d="M8 2v6"/>
+              <path d="M4.6 3.8a5 5 0 1 0 6.8 0"/>
+            </svg>
+            <span>关机</span>
+          </button>
           <button class="nav-cell" data-section="changelog" type="button">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round">
               <path d="M4 1.75h5.25L12 4.5v9.75H4z"/>
@@ -864,6 +871,10 @@
           <div class="pane-head" data-section="web" hidden>
             <h2>DSH Web</h2>
             <p>在本机、WSL 与远程服务器之间的 DSH Web 实例间切换 —— DSH Desktop Pure 本身完全独立于 dsh web，服务未启动本页也照常可用。</p>
+          </div>
+          <div class="pane-head" data-section="shutdown" hidden>
+            <h2>关机</h2>
+            <p>标题栏「关机」按钮与托盘「退出」使用的确认弹窗行为。</p>
           </div>
           <div class="pane-head" data-section="changelog" hidden>
             <h2>更新日志</h2>
@@ -1008,6 +1019,44 @@
             </div>
               </div>
             </div>
+          </div>
+          <div class="pane-body" data-section="shutdown" hidden>
+            <div class="row">
+              <div class="row-text">
+                <div class="row-title">点击关闭按钮时弹出提示</div>
+                <div class="row-desc">关闭后点窗口右上角 X 弹出「最小化到托盘」提示；关掉则直接隐藏到托盘。</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="setPromptOnClose" /><span class="track"></span><span class="knob"></span></label>
+            </div>
+            <div class="row">
+              <div class="row-text">
+                <div class="row-title">默认勾选本端启动的本地DSH进程</div>
+                <div class="row-desc">关机弹窗中，由本桌面端启动的本地（Windows / WSL）DSH 进程默认打勾。</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="setOwnedLocal" /><span class="track"></span><span class="knob"></span></label>
+            </div>
+            <div class="row">
+              <div class="row-text">
+                <div class="row-title">默认勾选本端启动的远程DSH进程</div>
+                <div class="row-desc">本桌面端不会启动远程进程，此项通常无需开启。</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="setOwnedRemote" /><span class="track"></span><span class="knob"></span></label>
+            </div>
+            <div class="row">
+              <div class="row-text">
+                <div class="row-title">默认勾选外部启动的本地DSH进程</div>
+                <div class="row-desc">由其它终端启动、被本桌面端核验复用的本地 DSH 进程默认打勾。</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="setExternalLocal" /><span class="track"></span><span class="knob"></span></label>
+            </div>
+            <div class="row">
+              <div class="row-text">
+                <div class="row-title">默认勾选外部启动的远程DSH进程</div>
+                <div class="row-desc">远程 DSH 无法被本桌面端关闭，此项仅作保留。</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="setExternalRemote" /><span class="track"></span><span class="knob"></span></label>
+            </div>
+            <p class="row-desc" id="shutdownSettingsStatus" aria-live="polite"></p>
           </div>
           <div class="pane-body" data-section="changelog" hidden>
             <div class="changelog-tools" role="group" aria-label="Changelog language">
@@ -1161,7 +1210,49 @@
       var navCells = Array.prototype.slice.call(document.querySelectorAll('#navList .nav-cell'));
       var heads = Array.prototype.slice.call(document.querySelectorAll('.pane-head'));
       var bodies = Array.prototype.slice.call(document.querySelectorAll('.pane-body'));
-      var SECTIONS = ['startup', 'appearance', 'web', 'changelog', 'about'];
+      var SECTIONS = ['startup', 'appearance', 'web', 'shutdown', 'changelog', 'about'];
+
+      // 关机 section: the five switches mirror info.settings (push-based
+      // resync like the rest of the page); each change awaits the shell.
+      var SHUTDOWN_SETTING_ROWS = [
+        ['promptOnClose', 'setPromptOnClose'],
+        ['defaultCheckOwnedLocal', 'setOwnedLocal'],
+        ['defaultCheckOwnedRemote', 'setOwnedRemote'],
+        ['defaultCheckExternalLocal', 'setExternalLocal'],
+        ['defaultCheckExternalRemote', 'setExternalRemote']
+      ];
+      function renderShutdownSettings(settings) {
+        var s = settings || {};
+        SHUTDOWN_SETTING_ROWS.forEach(function (pair) {
+          var el = document.getElementById(pair[1]);
+          if (el) el.checked = s[pair[0]] === true;
+        });
+      }
+      function bindShutdownSettings() {
+        var statusEl = document.getElementById('shutdownSettingsStatus');
+        SHUTDOWN_SETTING_ROWS.forEach(function (pair) {
+          var el = document.getElementById(pair[1]);
+          if (!el || typeof el.addEventListener !== 'function') return;
+          el.addEventListener('change', function () {
+            var checked = el.checked;
+            if (!api || typeof api.setSetting !== 'function') {
+              if (statusEl) statusEl.textContent = '暂无法保存设置';
+              return;
+            }
+            Promise.resolve().then(function () { return api.setSetting(pair[0], checked); }).then(function (result) {
+              if (result && result.ok) {
+                if (statusEl) statusEl.textContent = '已保存';
+              } else {
+                el.checked = !checked;
+                if (statusEl) statusEl.textContent = (result && result.error) || '保存失败';
+              }
+            }).catch(function () {
+              el.checked = !checked;
+              if (statusEl) statusEl.textContent = '保存失败';
+            });
+          });
+        });
+      }
 
       var lastInfo = null;
       var eps = []; // latest endpoint snapshot from the shell
@@ -1785,6 +1876,7 @@
         applyEndpointDetail();
         applyLayout(info.layout);
         selectTheme(info.themeSource);
+        renderShutdownSettings(info.settings);
       }
 
       if (api) {
@@ -1802,6 +1894,8 @@
             api.setLayout(layoutSwitch.checked ? 'card' : 'full');
           });
         }
+
+        bindShutdownSettings();
 
         // Initial snapshot, then live updates (view / theme / layout / server).
         Promise.resolve(api.getInfo()).then(applyInfo).catch(function () {

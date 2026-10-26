@@ -55,6 +55,11 @@ contextBridge.exposeInMainWorld('dshPure', {
   setTheme(source) {
     ipcRenderer.send('pure:set-theme', String(source));
   },
+  // 桌面端配置 → 关机 section switches (awaitable { ok, error? }). The main
+  // process whitelists the key and pushes the refreshed snapshot back.
+  setSetting(key, value) {
+    return ipcRenderer.invoke('pure:set-setting', String(key), Boolean(value));
+  },
   // Full-window vs centered-card layout (persisted by the shell).
   setLayout(mode) {
     ipcRenderer.send('pure:set-layout', String(mode));

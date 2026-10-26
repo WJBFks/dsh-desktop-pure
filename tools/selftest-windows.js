@@ -254,6 +254,7 @@ versions.windowsVersion('C:\\Program Files\\dsh.cmd').then((value) => {
   const windowsResolver = load(['resolveServerFor'], {
     process: { platform: 'win32' },
     tryRestoreWindowsDsh: async () => restoreResult,
+    restartUnverifiedWindowsDsh: async () => null,
     probeEndpointUrl: async () => windowsProbeStatus,
     spawnOnPort: async () => { throw new Error('must not spawn over busy port'); },
     showPortConflictDialog: () => { conflictDialogs++; return false; },
@@ -262,6 +263,7 @@ versions.windowsVersion('C:\\Program Files\\dsh.cmd').then((value) => {
   const forcedFreshResolver = load(['resolveServerFor'], {
     process: { platform: 'win32' },
     tryRestoreWindowsDsh: async () => { throw new Error('force-start must skip retained recovery once'); },
+    restartUnverifiedWindowsDsh: async () => null,
     probeEndpointUrl: async () => 'free',
     spawnOnPort: async () => ({ url: 'http://127.0.0.1:45678/', child: null })
   });
@@ -428,6 +430,80 @@ versions.windowsVersion('C:\\Program Files\\dsh.cmd').then((value) => {
   recovery.writeWindowsRecovery(recoveryRecord);
   assert.equal(recovery.stopWindowsRecoveryOnQuit(), true, 'normal quit stops the verified recovered listener');
   assert.equal(recoveryFiles.has(recovery.windowsRecoveryFile()), false, 'credentials clear only after the verified listener stopped');
+
+  // Self-heal: a failed recovery whose listener can still be positively
+  // identified as DSH is stopped and a fresh instance is spawned; anything
+  // less verifiable (foreign command, no evidence) must kill nothing.
+  let healRecord = null;
+  let healOwners = [];
+  let healIdentity = null;
+  let healKillOk = true;
+  let healKilled = [];
+  let healCleared = false;
+  let healSpawned = [];
+  const heal = load(['isExpectedWindowsDshCommand', 'restartUnverifiedWindowsDsh'], {
+    process: { platform: 'win32' },
+    readWindowsRecovery: () => healRecord,
+    findPortOwnerAsync: async () => (healOwners.length ? healOwners.shift() : null),
+    windowsProcessIdentityAsync: async () => healIdentity,
+    forceKillPidAsync: async (pid) => { healKilled.push(pid); return healKillOk; },
+    clearWindowsRecovery: () => { healCleared = true; },
+    spawnOnPort: async (_cfg, port) => { healSpawned.push(port); return { url: `http://127.0.0.1:${port}/`, child: null }; },
+    sleep: async () => {}
+  });
+  const dshCmd = 'node C:\\npm\\node_modules\\@deepseek-ai\\dsh\\bin.js web --port 45678';
+  // 1) Owner found + DSH command confirmed → kill, clear credential, respawn.
+  healRecord = { pid: 4242, port: 45678 }; healOwners = [{ pid: 4242 }, null]; healIdentity = { commandLine: dshCmd };
+  healKillOk = true; healKilled = []; healCleared = false; healSpawned = [];
+  assert.equal((await heal.restartUnverifiedWindowsDsh({}, 'dsh', 45678)).url, 'http://127.0.0.1:45678/', 'verified old DSH restarts fresh');
+  assert.deepEqual(healKilled, [4242]); assert.equal(healCleared, true); assert.deepEqual(healSpawned, [45678]);
+  // 2) Port owner is a foreign process → nothing killed, error path preserved.
+  healRecord = null; healOwners = [{ pid: 777 }]; healIdentity = { commandLine: 'C:\\somewhere\\other.exe --serve 45678' };
+  healKilled = []; healCleared = false;
+  assert.equal(await heal.restartUnverifiedWindowsDsh({}, 'dsh', 45678), null, 'foreign listener must not be touched');
+  assert.deepEqual(healKilled, []); assert.equal(healCleared, false);
+  // 3) netstat dark but the record names the PID and CIM confirms DSH → heal.
+  healRecord = { pid: 4242, port: 45678 }; healOwners = [null, null]; healIdentity = { commandLine: dshCmd };
+  healKilled = []; healCleared = false; healSpawned = [];
+  assert.ok(await heal.restartUnverifiedWindowsDsh({}, 'dsh', 45678), 'recorded DSH PID heals when owner lookup fails');
+  assert.deepEqual(healKilled, [4242]); assert.equal(healCleared, true);
+  // 4) Kill reports failure → no credential clear, no spawn.
+  healRecord = { pid: 4242, port: 45678 }; healOwners = [{ pid: 4242 }]; healIdentity = { commandLine: dshCmd };
+  healKillOk = false; healKilled = []; healCleared = false; healSpawned = [];
+  assert.equal(await heal.restartUnverifiedWindowsDsh({}, 'dsh', 45678), null, 'failed kill must not proceed');
+  assert.equal(healCleared, false); assert.deepEqual(healSpawned, []);
+  // 5) No owner, no record → nothing to identify, leave the port alone.
+  healRecord = null; healOwners = [null];
+  assert.equal(await heal.restartUnverifiedWindowsDsh({}, 'dsh', 45678), null, 'unverifiable listener stays untouched');
+  // 6) Killed PID still holds the port (owner lookup keeps answering) → the
+  // deadline must fire and no fresh spawn may overlap the live listener.
+  const healStuck = load(['isExpectedWindowsDshCommand', 'restartUnverifiedWindowsDsh'], {
+    process: { platform: 'win32' },
+    readWindowsRecovery: () => ({ pid: 4242, port: 45678 }),
+    findPortOwnerAsync: async () => ({ pid: 4242 }),
+    windowsProcessIdentityAsync: async () => ({ commandLine: dshCmd }),
+    forceKillPidAsync: async () => true,
+    clearWindowsRecovery: () => {},
+    spawnOnPort: async () => { throw new Error('must not spawn while the old listener holds the port'); },
+    sleep: async () => {},
+    Date: { now: (() => { let t = 0; return () => (t += 5_000); })() }
+  });
+  assert.equal(await healStuck.restartUnverifiedWindowsDsh({}, 'dsh', 45678), null, 'a listener that survives the kill aborts the heal');
+  // 7) Real-world shape: the proven port owner runs `node …/@deepseek-ai/dsh/
+  // lib/bin.js web` with NO --port flag (default port). The OS already proves
+  // it listens here, so the command shape alone confirms it → heal.
+  const healNoPortOwners = [{ pid: 4242 }, null];
+  const healNoPort = load(['isExpectedWindowsDshCommand', 'restartUnverifiedWindowsDsh'], {
+    process: { platform: 'win32' },
+    readWindowsRecovery: () => ({ pid: 4242, port: 3080 }),
+    findPortOwnerAsync: async () => (healNoPortOwners.length ? healNoPortOwners.shift() : null),
+    windowsProcessIdentityAsync: async () => ({ commandLine: 'C:\\Program Files\\nodejs\\node.exe C:\\Users\\me\\AppData\\Roaming\\npm/node_modules/@deepseek-ai/dsh/lib/bin.js web' }),
+    forceKillPidAsync: async () => true,
+    clearWindowsRecovery: () => {},
+    spawnOnPort: async (_cfg, port) => ({ url: `http://127.0.0.1:${port}/`, child: null }),
+    sleep: async () => {}
+  });
+  assert.ok(await healNoPort.restartUnverifiedWindowsDsh({}, 'dsh', 3080), 'owner-proven DSH web without --port heals');
   console.log('selftest-windows: production main.js functions passed (mocked; no installation executed)');
 }).catch((error) => {
   console.error(error);
