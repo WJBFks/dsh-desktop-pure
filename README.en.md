@@ -1,5 +1,7 @@
 # DSH Desktop Pure
 
+**Tested DSH version**: `0.1.2-rc.1`
+
 > A **zero-intrusion, pure-WebUI desktop shell** for DeepSeek Harness (`dsh web`): an Electron window that hosts the local Harness web app as a native desktop experience — **without modifying any DSH source code, resource, or configuration**.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
@@ -22,9 +24,9 @@
 
 ## 🔐 DSH Web token compatibility
 
-DSH introduced Token authentication for Web-interface access in **v0.1.2-alpha.1** (see the official [dsh-v0.1.2-alpha.1 release](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.1.2-alpha.1), 2026-08-27). The currently tested DSH version is `0.1.2-rc.1`.
+DSH Desktop Pure supports DSH's Web token authentication from v0.4.0: the Token URL and `303`/cookie handshake emitted during automatic startup, complete-URL or token-only input for Windows manual authentication, remote-endpoint tokens, and title-bar token redaction with hover reveal; from v0.5.0, an unverifiable recovery credential can self-heal by confirming and restarting the old DSH. A Web token is not a model API key, and the app does not bypass authentication; compatibility with future DSH versions must still be checked against their authentication/protocol changes.
 
-DSH Desktop Pure v0.4.0 supports the Token URL and `303`/cookie handshake emitted during automatic startup, complete-URL or token-only input for Windows manual authentication, remote-endpoint tokens, and title-bar token redaction with hover reveal. A Web token is not a model API key, and the app does not bypass authentication; compatibility with future DSH versions must still be checked against their authentication/protocol changes.
+- **Windows token recovery**: after a newer token-based DSH starts successfully, the app encrypts and stores only the minimum recovery credential; if the desktop process exits abnormally while dsh web remains, the next launch verifies the listener identity (including a dynamic `--port 0` launch) and strictly validates the token 303/cookie handshake before reuse. Later health checks and session reuse use that handshake too. Normal exit stops only the verified recovery process and clears the record only after success; an unexpected child exit clears it. An explicit DSH 401 fails fast, and an arbitrary 401 is never treated as DSH. If another terminal started the instance and this app has never received its token, use the complete URL printed there.
 
 ## Design principles
 
@@ -46,15 +48,8 @@ DSH Desktop Pure v0.4.0 supports the Token URL and `303`/cookie handshake emitte
 - **Theme**: light / dark / follow system (`nativeTheme`, persisted to `userData/theme.json`); shell UI re-skins automatically.
 - **Hardened security**: renderer `sandbox` + `contextIsolation` + no `nodeIntegration`; only loopback navigation/popups; remote links go to the OS browser; all `<webview>` disabled.
 - **Version-drift safe**: every read of DSH has a degradation path — a warning / conservative branch, **never a crash**.
-- **Release check in About**: after the shell is ready, it performs one non-blocking automatic check of GitHub's latest stable Release; the About page still supports manual checks and shows `current` / `new` / `ahead` / `none` / `error` states. When an update is available, a yellow exclamation mark appears in the top-right; clicking it opens Desktop Settings → About and highlights the update area. No update notice is shown for an up-to-date result or a failed check. Release assets are offered as manual downloads through the system browser; the app never overwrites or executes an installer. Pre-releases are not default upgrade targets; rate limits or offline failures can be retried with Release-page fallback.
-
-## 🔐 DSH Web token compatibility
-
-DSH introduced Token authentication for Web-interface access in **v0.1.2-alpha.1** (see the official [dsh-v0.1.2-alpha.1 release](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.1.2-alpha.1), 2026-08-27). The currently tested DSH version is `0.1.2-rc.1`.
-
-DSH Desktop Pure v0.4.0 supports the Token URL and `303`/cookie handshake during automatic startup, complete-URL or token-only input for Windows manual authentication, remote-endpoint tokens, and title-bar token redaction with hover reveal. From v0.5.0, an unverifiable recovery credential can self-heal by confirming and restarting the old DSH. A token is not a model API key, and the app does not bypass authentication; compatibility with future DSH versions must still be checked against their authentication/protocol changes.
-- **Windows token recovery**: after a newer token-based DSH starts successfully, the app encrypts and stores only the minimum recovery credential; if the desktop process exits abnormally while dsh web remains, the next launch verifies the listener identity (including a dynamic `--port 0` launch) and strictly validates the token 303/cookie handshake before reuse. Later health checks and session reuse use that handshake too. Normal exit stops only the verified recovery process and clears the record only after success; an unexpected child exit clears it. An explicit DSH 401 fails fast, and an arbitrary 401 is never treated as DSH. If another terminal started the instance and this app has never received its token, use the complete URL printed there.
 - **Single instance**: re-launching focuses the existing window.
+- **Release check in About**: after the shell is ready, it performs one non-blocking automatic check of GitHub's latest stable Release; the About page still supports manual checks and shows `current` / `new` / `ahead` / `none` / `error` states. When an update is available, a yellow exclamation mark appears in the top-right; clicking it opens Desktop Settings → About and highlights the update area. No update notice is shown for an up-to-date result or a failed check. Release assets are offered as manual downloads through the system browser; the app never overwrites or executes an installer. Pre-releases are not default upgrade targets; rate limits or offline failures can be retried with Release-page fallback.
 
 ## Platform support
 

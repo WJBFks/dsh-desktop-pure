@@ -1,5 +1,7 @@
 # DSH Desktop Pure
 
+**实测 DSH 版本**：`0.1.2-rc.1`
+
 > DeepSeek Harness（`dsh web`）的**零侵入纯 WebUI 桌面套壳**：用 Electron 把本地 Harness 网页应用装进原生桌面窗口，**不修改 DSH 源程序的任何代码、资源与配置**。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
@@ -31,10 +33,9 @@
 
 ## 🔐 DSH Web Token 兼容性
 
-DSH 自 **v0.1.2-alpha.1** 起引入 Web 界面访问 Token 认证（见官方 [dsh-v0.1.2-alpha.1 release](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.1.2-alpha.1)，2026-08-27）。当前实测 DSH 版本为 `0.1.2-rc.1`。
+DSH Desktop Pure 自 v0.4.0 起适配 DSH 的 Web Token 认证：自动启动输出的 Token URL 与 `303`/cookie 握手、Windows 手动输入完整 URL 或仅 Token、远程端点 Token，以及标题栏 Token 默认脱敏并支持悬停显示；v0.5.0 起恢复凭据无法验证时可确认并自动重启旧 DSH 完成自愈。Token 认证不是模型 API key，应用不会绕过认证；未来 DSH 版本的兼容性仍需按实际认证/协议变化确认。
 
-DSH Desktop Pure v0.4.0 已适配：自动启动输出的 Token URL 与 `303`/cookie 握手、Windows 手动输入完整 URL 或仅 Token、远程端点 Token，以及标题栏 Token 默认脱敏并支持悬停显示。Token 认证不是模型 API key，应用不会绕过认证；未来 DSH 版本的兼容性仍需按实际认证/协议变化确认。
-- **Windows token 恢复**：新版 token DSH 启动成功后加密保存最小恢复凭据；桌面进程异常退出但 dsh web 遗留时，下次启动会核验端口进程身份（含 `--port 0` 动态端口）并严格验证 token 的 303/cookie 握手后自动复用，后续健康检查和会话复用也沿用该握手。正常退出仅停止已验证的恢复进程，且成功后才清理记录；子进程异常退出会清理记录。v0.5.0 起凭据无法验证时可确认并自动重启旧 DSH 完成自愈。明确的 DSH 401 快速失败，陌生 401 不会被当作 DSH。其他终端手动启动且本应用从未拿到 token 时，需使用终端打印的完整 URL。
+- **Windows token 恢复**：新版 token DSH 启动成功后加密保存最小恢复凭据；桌面进程异常退出但 dsh web 遗留时，下次启动会核验端口进程身份（含 `--port 0` 动态端口）并严格验证 token 的 303/cookie 握手后自动复用，后续健康检查和会话复用也沿用该握手。正常退出仅停止已验证的恢复进程，且成功后才清理记录；子进程异常退出会清理记录。明确的 DSH 401 快速失败，陌生 401 不会被当作 DSH。其他终端手动启动且本应用从未拿到 token 时，需使用终端打印的完整 URL。
 
 ## 设计原则
 
@@ -56,15 +57,8 @@ DSH Desktop Pure v0.4.0 已适配：自动启动输出的 Token URL 与 `303`/co
 - **主题**：浅色 / 深色 / 跟随系统（`nativeTheme`，持久化到 `userData/theme.json`），壳 UI 自动换肤。
 - **安全加固**：渲染进程 `sandbox` + `contextIsolation` + 无 `nodeIntegration`；导航白名单为 loopback + 已注册端点主机（WSL IP / 远程地址）；其它外链交系统浏览器；禁用 `<webview>`。
 - **版本漂移安全**：对 DSH 的每一处读取都有降级路径——失效时警告 / 保守处理，**绝不崩溃**。
-- **关于页版本检查**：shell ready 后会非阻塞地自动检查一次 GitHub 最新正式 Release，关于页仍可手动检查，并显示 `current` / `new` / `ahead` / `none` / `error` 状态。有更新时右上角显示黄色感叹号，点击直达桌面端配置页的关于分区，更新区域会高亮；无更新或检查失败不会显示更新提示。若 Release 提供 assets，则通过系统浏览器提供手动安装下载入口；不会自动覆盖或执行安装。预发布版本不作为默认升级目标，GitHub 限流或离线时可重试并回退到 Release 页面。
-
-## 🔐 DSH Web Token 兼容性
-
-DSH 自 **v0.1.2-alpha.1** 起引入 Web 界面访问 Token 认证（见官方 [dsh-v0.1.2-alpha.1 release](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.1.2-alpha.1)，2026-08-27）。当前实测 DSH 版本为 `0.1.2-rc.1`。
-
-DSH Desktop Pure v0.4.0 已适配自动启动 Token URL 与 `303`/cookie 握手、Windows 手动输入完整 URL 或仅 Token、远程端点 Token，以及标题栏 Token 默认脱敏并支持悬停显示；v0.5.0 起恢复凭据无法验证时可确认并自动重启旧 DSH 完成自愈。Token 不是模型 API key，应用不会绕过认证；未来 DSH 版本仍需按实际认证/协议变化确认兼容性。
-- **Windows token 恢复**：新版 token DSH 启动成功后加密保存最小恢复凭据；桌面进程异常退出但 dsh web 遗留时，下次启动会核验端口进程身份（含 `--port 0` 动态端口）并严格验证 token 的 303/cookie 握手后自动复用，后续健康检查和会话复用也沿用该握手。正常退出仅停止已验证的恢复进程，且成功后才清理记录；子进程异常退出会清理记录。明确的 DSH 401 快速失败，陌生 401 不会被当作 DSH。其他终端手动启动且本应用从未拿到 token 时，需使用终端打印的完整 URL。
 - **单实例**：重复启动把已有窗口提到前台。
+- **关于页版本检查**：shell ready 后会非阻塞地自动检查一次 GitHub 最新正式 Release，关于页仍可手动检查，并显示 `current` / `new` / `ahead` / `none` / `error` 状态。有更新时右上角显示黄色感叹号，点击直达桌面端配置页的关于分区，更新区域会高亮；无更新或检查失败不会显示更新提示。若 Release 提供 assets，则通过系统浏览器提供手动安装下载入口；不会自动覆盖或执行安装。预发布版本不作为默认升级目标，GitHub 限流或离线时可重试并回退到 Release 页面。
 
 ## 跨平台
 
