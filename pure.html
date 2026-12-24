@@ -358,7 +358,95 @@
     .startup-dialog h2 { margin: 0 0 7px; font-size: 18px; }
     .startup-dialog p { margin: 0 0 18px; color: var(--label-secondary); font-size: 13px; line-height: 1.5; }
     .startup-choices { display: flex; gap: 8px; flex-wrap: wrap; }
-    .startup-choices .selected { border-color: var(--accent); background: var(--bg-module-platform); }
+
+    /* The settings pane can be narrower than the window in card mode. */
+    .startup-pane { container-type: inline-size; }
+    .startup-pane h3 {
+      margin: 4px 0 16px;
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 22px;
+    }
+    .startup-options {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .startup-options:has(.startup-remote) {
+      grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
+      gap: 10px;
+    }
+    .startup-options:has(.startup-remote) .startup-option { padding-block: 15px 13px; }
+    .startup-options:has(.startup-remote) .startup-art { width: 50px; height: 40px; }
+    .startup-remote .startup-art { color: #d68135; }
+    .startup-remote.is-ssh .startup-art { color: #5686ba; }
+    .startup-option {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      padding: 18px 10px 15px;
+      font: inherit;
+      color: var(--label-primary);
+      background: var(--bg-layer-2);
+      border: 1px solid var(--border-l3);
+      border-radius: 14px;
+      cursor: pointer;
+      transition: background-color .15s, border-color .15s, box-shadow .15s;
+    }
+    .startup-option:not(:disabled):hover {
+      background: var(--sidebar-fill);
+      border-color: color-mix(in srgb, var(--accent) 55%, var(--border-l2));
+    }
+    .startup-option[aria-pressed="true"] {
+      border-color: var(--accent);
+      box-shadow: inset 0 0 0 .5px var(--accent);
+      background: color-mix(in srgb, var(--accent) 7%, var(--bg-layer-2));
+    }
+    .startup-option[aria-pressed="true"]:hover:not(:disabled) {
+      border-color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 10%, var(--bg-layer-2));
+    }
+    .startup-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .startup-option:disabled { cursor: default; background: var(--sidebar-fill); }
+    .startup-option:disabled .startup-art { filter: grayscale(1); opacity: .55; }
+    .startup-option:disabled .startup-name { color: var(--label-secondary); }
+    .startup-option::after {
+      content: "";
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      width: 16px;
+      height: 16px;
+      box-sizing: border-box;
+      border: 1.5px solid color-mix(in srgb, var(--label-caption) 68%, transparent);
+      border-radius: 50%;
+    }
+    .startup-option[aria-pressed="true"]::after {
+      border-color: var(--accent);
+      background: var(--accent) center / 12px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m2 6 2.6 2.6L10 3.5' stroke='white' fill='none' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    }
+    .startup-art { width: 60px; height: 46px; margin-bottom: 3px; color: var(--accent); }
+    .startup-option[data-startup-page="pure"] .startup-art { color: #8975e3; }
+    .startup-option[data-startup-page="wsl"] .startup-art { color: #18a695; }
+    .startup-name { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 15px; font-weight: 600; line-height: 22px; }
+    .startup-detail, .startup-note { font-size: 12px; line-height: 18px; color: var(--label-secondary); }
+    .startup-note { display: flex; align-items: center; margin: 14px 0 0; gap: 7px; }
+    #startupStatus { min-width: 0; overflow-wrap: anywhere; }
+    .startup-note svg { flex: none; color: var(--label-tertiary); }
+    @container (max-width: 480px) {
+      .startup-options, .startup-options:has(.startup-remote) { grid-template-columns: 1fr; gap: 9px; }
+      .startup-option {
+        display: grid;
+        grid-template-columns: 48px minmax(0, 1fr);
+        gap: 1px 14px;
+        padding: 13px 44px 13px 16px;
+        text-align: left;
+      }
+      .startup-art { width: 48px; height: 38px; margin: 0; grid-row: span 2; }
+      .startup-option::after { right: 16px; top: calc(50% - 8px); }
+    }
 
     /* Appearance cubes (light / dark / system) */
     .cube-row {
@@ -521,13 +609,70 @@
       color: var(--label-secondary);
     }
 
-    /* DSH Web endpoint tab bar (Windows / WSL / custom) */
+    .startup-web { margin-top: 28px; }
+    .ep-heading, .ep-address, .ep-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .ep-heading { flex-wrap: wrap; }
+    .ep-heading h3 { margin: 0 auto 0 0; }
+    .ep-summary {
+      margin: 12px 0 14px;
+      padding: 14px 16px;
+      background: var(--sidebar-fill);
+      border: 1px solid var(--border-l2);
+      border-radius: 12px;
+      overflow-wrap: anywhere;
+    }
+    .ep-address { justify-content: space-between; }
+    #valUrl { font-size: 14px; font-weight: 500; user-select: text; }
+    .ep-meta, #connDesc { font-size: 12px; line-height: 18px; color: var(--label-secondary); }
+    .ep-meta { flex-wrap: wrap; gap: 4px 22px; margin-top: 6px; }
+    .ep-meta strong { margin-left: 4px; color: var(--label-primary); font-weight: 500; }
+    #sshReport {
+      border-top: 1px solid var(--border-l2);
+      margin-top: 10px;
+      padding-top: 10px;
+    }
+    #sshCheckedAt { margin-left: auto; font-size: 11px; }
+    #sshPorts { user-select: text; }
+    #connDesc:not(:empty) { margin-top: 6px; }
+    .ep-service {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-l2);
+    }
+    .ep-service .btn {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 8px;
+      background: var(--bg-layer-2);
+      font-size: 12px;
+    }
+    .ep-service svg { width: 14px; height: 14px; }
+    .ep-service .service-info { flex: 1 1 120px; font-size: 12px; color: var(--label-secondary); }
+    #epActions { gap: 8px; }
+    #epActions .btn { padding: 0 13px; border-radius: 9px; }
+    #btnEditEp { margin-left: auto; }
+    @container (max-width: 480px) {
+      .ep-heading h3 { flex-basis: 100%; }
+      #btnEditEp { margin-left: 0; }
+      #epActions .btn { padding: 0 9px; }
+    }
+
     .ep-tabs {
       display: flex;
       gap: 6px;
       flex-wrap: wrap;
     }
     .ep-tab {
+      max-width: 100%;
+      overflow-wrap: anywhere;
       display: inline-flex;
       align-items: center;
       gap: 7px;
@@ -576,74 +721,147 @@
     .ep-dot.offline {
       background: var(--error);
     }
-    .ep-add {
-      padding: 6px 10px;
-    }
-    .ep-add .ep-dot {
-      display: none;
-    }
-    .ep-tab:focus-visible,
-    .ep-remove:focus-visible {
+    .ep-add { padding: 6px 10px; color: var(--accent); }
+    .ep-tab:focus-visible, .ep-close:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
     }
-    /* "Add remote DSH" form — same row shape as the endpoint detail rows */
-    .ep-form input {
-      width: 100%;
-      height: 34px;
-      padding: 0 10px;
+
+    .ep-dialog {
+      width: min(460px, calc(100vw - 40px));
+      max-height: calc(100vh - 40px);
       border: 1px solid var(--border-l2);
+      border-radius: 18px;
+      padding: 0;
+      background: var(--bg-layer-2);
+      color: var(--label-primary);
+      box-shadow: 0 18px 58px #0002;
+    }
+    .ep-dialog::backdrop { background: rgb(12 18 30 / 36%); }
+    .ep-editor-fields { margin: 0; padding: 22px 24px 24px; border: 0; min-width: 0; }
+    .ep-editor-fields > * + * { margin-top: 18px; }
+    .ep-dialog header, .ep-dialog footer, .ep-fields {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .ep-dialog header { justify-content: space-between; }
+    .ep-dialog h2 { font-size: 18px; margin: 0; }
+    .ep-close {
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--label-secondary);
+      cursor: pointer;
+    }
+    .ep-close:hover { background: var(--interactive-hover); }
+    .ep-dialog label { display: block; font-size: 13px; font-weight: 500; line-height: 20px; }
+    .ep-fields label { flex: 1; min-width: 0; }
+    .system-editor .system-port { flex: 0 0 122px; }
+    .system-editor header div { flex: 1; min-width: 0; }
+    .system-editor header p { margin-top: 2px; overflow-wrap: anywhere; }
+    .system-editor header .startup-art { width: 44px; height: 36px; color: var(--accent); }
+    #wslEditor header .startup-art { color: #18a695; }
+    .system-editor .dsh-hint { overflow-wrap: anywhere; }
+    .ep-modes {
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      background: var(--bg-module-platform);
+      border-radius: 11px;
+    }
+    .ep-modes button {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 7px;
+      flex: 1;
+      height: 33px;
+      border: 0;
+      background: transparent;
+      color: var(--label-secondary);
+      border-radius: 8px;
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .ep-modes button[aria-pressed="true"] {
+      color: var(--label-primary);
+      background: var(--bg-layer-2);
+      box-shadow: 0 1px 4px #0002;
+      font-weight: 600;
+    }
+    .ep-modes button:hover { color: var(--label-primary); }
+    .ep-modes svg { width: 16px; height: 16px; }
+    #sshFields > .ep-fields + .ep-fields { margin-top: 14px; }
+    #sshFields .ssh-list, #sshPortField { flex: 0 0 144px; }
+    #sshAliases {
+      width: 100%;
+      margin-top: 6px;
+      height: 36px;
+      font: inherit;
+      font-size: 13px;
+      border: 1px solid var(--border-l3);
+      border-radius: 8px;
+      padding: 0 7px;
+      background-color: var(--bg-base);
+      color: var(--label-primary);
+    }
+    @media (prefers-color-scheme: dark) {
+      .ep-dialog { color-scheme: dark; }
+    }
+    #sshAliases:disabled { color: var(--label-tertiary); }
+    #epFields #sshHint { margin-top: 9px; }
+    .ep-dialog:has(#sshFields:not([hidden])) #epFields > * + * { margin-top: 14px; }
+    .ep-dialog:has(#sshFields:not([hidden])) #epFields footer { margin-top: 20px; }
+    @media (max-height: 620px) {
+      .ep-dialog .ep-editor-fields { padding: 14px 20px; }
+      .ep-dialog:has(#sshFields:not([hidden])) #epFields > * + *,
+      .ep-dialog:has(#sshFields:not([hidden])) #epFields footer,
+      #sshFields > .ep-fields + .ep-fields { margin-top: 9px; }
+    }
+    .ep-dialog input:not([type="checkbox"]) {
+      box-sizing: border-box;
+      display: block;
+      min-width: 0;
+      width: 100%;
+      height: 36px;
+      padding: 0 10px;
+      border: 1px solid var(--border-l3);
       border-radius: 8px;
       background: var(--bg-base);
       color: var(--label-primary);
       font: inherit;
       font-size: 13px;
-      outline: none;
-      text-align: left;
+      font-weight: 400;
     }
-    .ep-form .row {
-      padding: 10px 0;
+    .ep-dialog label input:not([type="checkbox"]), #rowToken .ep-fields, #sshDshPort, #sshForwardPort { margin-top: 6px; }
+    .ep-dialog input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .ep-editor-fields p, #clearTokenLabel, .ep-form-err {
+      margin: 6px 0 0;
+      font-size: 12px;
+      line-height: 18px;
+      font-weight: 400;
+      color: var(--label-secondary);
     }
-    /* Title rows: no bottom divider, tighter bottom padding */
-    .ep-form .row.add {
-      border-bottom: none;
-      padding-bottom: 4px;
-    }
-    /* Extra (non-uniform) settings, e.g. 启动命令 / WSL 内 dsh 路径:
-       accent title with a * marker, to set them apart from the common rows */
-    .ep-form .row.add.extra .row-title {
-      color: var(--accent);
-    }
-    .ep-form input:focus {
-      border-color: var(--accent);
-    }
-    .ep-form input::placeholder {
-      color: var(--label-caption);
-    }
-    .ep-form .row-actions {
+    #epTokenLabel, #dshPortLabel, #forwardPortLabel, #clearTokenLabel {
       display: flex;
-      justify-content: flex-end;
-    }
-    .ep-form-err {
-      font-size: 12px;
-      line-height: 17px;
-      color: var(--error);
-      margin-top: 10px;
-    }
-    .ep-remove {
-      background: transparent;
-      border: none;
-      color: var(--label-tertiary);
-      font: inherit;
-      font-size: 12px;
+      align-items: center;
+      width: fit-content;
+      gap: 6px;
       cursor: pointer;
-      padding: 4px 6px;
-      border-radius: 6px;
     }
-    .ep-remove:hover {
-      background: var(--interactive-hover);
-      color: var(--error);
-    }
+    #clearTokenLabel { margin-top: 10px; }
+    #setToken, #setDshPort, #setForwardPort, #clearToken { margin: 0; accent-color: var(--accent); cursor: pointer; }
+    .ep-editor-fields .ep-form-err { color: var(--error); margin-top: 12px; overflow-wrap: anywhere; }
+    .ep-dialog .btn { border-radius: 9px; }
+    .ep-editor-fields footer { justify-content: flex-end; margin-top: 24px; }
+    .ep-dialog footer .btn { min-width: 80px; }
     input {
       -webkit-user-select: text;
       user-select: text;
@@ -802,11 +1020,11 @@
           </div>
         </div>
         <div class="nav-list" id="navList">
-          <button class="nav-cell" data-section="startup" type="button">
+          <button class="nav-cell active" data-section="startup" type="button">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M3 2.5h10v11H3z"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/></svg>
             <span>启动</span>
           </button>
-          <button class="nav-cell active" data-section="appearance" type="button">
+          <button class="nav-cell" data-section="appearance" type="button">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round">
               <circle cx="8" cy="8" r="3"/>
               <line x1="8" y1="1.5" x2="8" y2="3.4"/><line x1="8" y1="12.6" x2="8" y2="14.5"/>
@@ -815,14 +1033,6 @@
               <line x1="12.6" y1="3.4" x2="11.3" y2="4.7"/><line x1="4.7" y1="11.3" x2="3.4" y2="12.6"/>
             </svg>
             <span>外观</span>
-          </button>
-          <button class="nav-cell" data-section="web" type="button">
-            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1">
-              <circle cx="8" cy="8" r="6.25"/>
-              <line x1="1.75" y1="8" x2="14.25" y2="8"/>
-              <ellipse cx="8" cy="8" rx="2.9" ry="6.25"/>
-            </svg>
-            <span>DSH Web</span>
           </button>
           <button class="nav-cell" data-section="shutdown" type="button">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round">
@@ -863,14 +1073,10 @@
       <!-- Right: top (title) + bottom (content) -->
       <div class="main">
         <div class="content-top">
-          <div class="pane-head" data-section="startup" hidden><h2>启动</h2><p>选择应用下次启动时默认显示的页面。</p></div>
-          <div class="pane-head" data-section="appearance">
+          <div class="pane-head" data-section="startup"><h2>启动</h2><p>选择默认启动页，管理本机、WSL 和远程 DSH Web 连接。</p></div>
+          <div class="pane-head" data-section="appearance" hidden>
             <h2>外观</h2>
             <p>选择界面主题，将实时应用于整个 DSH Desktop Pure。</p>
-          </div>
-          <div class="pane-head" data-section="web" hidden>
-            <h2>DSH Web</h2>
-            <p>在本机、WSL 与远程服务器之间的 DSH Web 实例间切换 —— DSH Desktop Pure 本身完全独立于 dsh web，服务未启动本页也照常可用。</p>
           </div>
           <div class="pane-head" data-section="shutdown" hidden>
             <h2>关机</h2>
@@ -886,17 +1092,119 @@
           </div>
         </div>
         <div class="content-bottom">
-          <div class="pane-body" data-section="startup" hidden>
-            <div class="row"><div class="row-text"><div class="row-title">默认页面</div><div class="row-desc">未设置时默认本机；保存后仅在下次启动时生效。</div></div></div>
-            <div class="startup-choices" id="startupChoices">
-              <button class="btn btn-ghost" data-startup-page="pure" type="button" aria-pressed="false">桌面端配置</button>
-              <button class="btn btn-ghost" data-startup-page="local" type="button" aria-pressed="false" id="startupLocal">Windows</button>
-              <button class="btn btn-ghost" data-startup-page="wsl" type="button" aria-pressed="false" id="startupWsl">WSL</button>
+          <div class="pane-body startup-pane" data-section="startup">
+            <h3 id="startupLabel">默认页面</h3>
+            <div class="startup-options" id="startupChoices" role="group" aria-labelledby="startupLabel">
+              <button class="startup-option" data-startup-page="pure" type="button" aria-pressed="false">
+                <svg class="startup-art" viewBox="0 0 72 56" aria-hidden="true" fill="currentColor">
+                  <rect x="4" y="7" width="64" height="46" rx="8" opacity=".12"/>
+                  <rect x="7" y="4" width="58" height="44" rx="6" fill="var(--bg-layer-2)" stroke="currentColor" stroke-width="1.6"/>
+                  <path d="M8 15h56M24 15v32" stroke="currentColor" stroke-opacity=".55" stroke-width="1.5"/>
+                  <circle cx="13" cy="10" r="1.5"/><circle cx="18" cy="10" r="1.5" opacity=".65"/><circle cx="23" cy="10" r="1.5" opacity=".35"/>
+                  <rect x="11" y="20" width="10" height="6" rx="2" opacity=".35"/>
+                  <path d="M13 31h6m-6 6h6" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".45"/>
+                  <path d="M32 25h25M32 37h25" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity=".45"/>
+                  <circle cx="50" cy="25" r="3.5"/><circle cx="39" cy="37" r="3.5"/>
+                </svg>
+                <span class="startup-name">桌面端配置</span>
+                <span class="startup-detail">管理设置与连接</span>
+              </button>
+              <button class="startup-option" data-startup-page="local" type="button" aria-pressed="false">
+                <svg class="startup-art" viewBox="0 0 72 56" aria-hidden="true" fill="currentColor">
+                  <rect x="3" y="7" width="66" height="40" rx="8" opacity=".12"/>
+                  <path d="M30 41h12l2 10H28z" opacity=".28"/>
+                  <path d="M22 51h28" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+                  <rect x="6" y="4" width="60" height="38" rx="5" fill="var(--bg-layer-2)" stroke="currentColor" stroke-width="1.7"/>
+                  <rect x="7" y="5" width="58" height="36" rx="4" opacity=".1"/>
+                  <path d="M26 13h9v9h-9zm11 0h9v9h-9zM26 24h9v9h-9zm11 0h9v9h-9z"/>
+                </svg>
+                <span class="startup-name" id="startupLocal">Windows</span>
+                <span class="startup-detail">连接本机 DSH</span>
+              </button>
+              <button class="startup-option" data-startup-page="wsl" type="button" aria-pressed="false" id="startupWsl" disabled>
+                <svg class="startup-art" viewBox="0 0 72 56" aria-hidden="true" fill="currentColor">
+                  <rect x="4" y="7" width="64" height="46" rx="8" opacity=".12"/>
+                  <rect x="7" y="4" width="58" height="44" rx="6" fill="var(--bg-layer-2)" stroke="currentColor" stroke-width="1.6"/>
+                  <rect x="8" y="5" width="56" height="42" rx="5" opacity=".09"/>
+                  <path d="M8 15h56" stroke="currentColor" stroke-opacity=".55" stroke-width="1.5"/>
+                  <circle cx="13" cy="10" r="1.5"/><circle cx="18" cy="10" r="1.5" opacity=".65"/><circle cx="23" cy="10" r="1.5" opacity=".35"/>
+                  <path d="m20 24 8 7-8 7m15 0h12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span class="startup-name" id="startupWslName">WSL</span>
+                <span class="startup-detail" id="startupWslDetail">连接 Linux 环境</span>
+              </button>
             </div>
-            <div class="row row-actions"><div class="btn-group"><button class="btn btn-primary" id="startupSave" type="button" disabled>保存</button></div></div>
-            <p class="row-desc" id="startupStatus" aria-live="polite"></p>
+            <template id="remoteStartupCard">
+              <button class="startup-option startup-remote" type="button" aria-pressed="false">
+                <svg class="startup-art" viewBox="0 0 72 56" aria-hidden="true" fill="currentColor">
+                  <rect x="6" y="7" width="60" height="47" rx="9" opacity=".12"/>
+                  <g fill="var(--bg-layer-2)" stroke="currentColor" stroke-width="1.7">
+                    <rect x="9" y="4" width="54" height="20" rx="5"/>
+                    <rect x="9" y="30" width="54" height="20" rx="5"/>
+                  </g>
+                  <circle cx="18" cy="14" r="3"/><circle cx="18" cy="40" r="3"/>
+                  <path d="M37 14h17M37 40h17" stroke="currentColor" stroke-linecap="round" stroke-width="3" opacity=".55"/>
+                </svg>
+                <span class="startup-name"></span>
+                <span class="startup-detail"></span>
+              </button>
+            </template>
+            <p class="startup-note">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                <circle cx="8" cy="8" r="6.5"/><path d="M8 7.5V11M8 5v.2" stroke-linecap="round"/>
+              </svg>
+              <span id="startupStatus" role="status"></span>
+            </p>
+            <section class="startup-web" aria-labelledby="epHeading">
+              <div class="ep-heading">
+                <h3 id="epHeading">DSH Web 连接</h3>
+                <div class="ep-tabs" id="epTabs" role="group" aria-label="选择连接"></div>
+                <button class="ep-tab ep-add" id="epAddBtn" type="button" aria-haspopup="dialog">＋ 添加</button>
+              </div>
+              <div class="ep-summary">
+                <div class="ep-address">
+                  <span id="valUrl" aria-label="地址">—</span>
+                  <span class="pill" role="status"><i class="pill-dot" id="connDot"></i><span id="connText">未连接</span></span>
+                </div>
+                <div class="ep-meta">
+                  <span><span id="portLabel">端口</span> <strong id="valPort">—</strong></span>
+                  <span id="sshLocalPortRow" hidden>本地转发端口 <strong id="sshLocalPort">—</strong></span>
+                  <span>运行方式 <strong id="valDsh">—</strong></span>
+                </div>
+                <div class="ep-meta" id="sshReport" role="status" hidden>
+                  <span>远端 DSH <strong id="sshInstalled">待检测</strong></span>
+                  <span>Web 服务 <strong id="sshState">待检测</strong></span>
+                  <span>监听端口 <strong id="sshPorts">—</strong></span>
+                  <span id="sshCheckedAt"></span>
+                </div>
+                <div id="connDesc" role="status"></div>
+                <div class="ep-service" id="epService" hidden>
+                  <span class="service-info" id="serviceInfo">服务管理</span>
+                  <button class="btn btn-secondary" id="btnService" type="button">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                      <path d="M8 1.5V8M4.5 3.8a5.8 5.8 0 1 0 7 0"/>
+                    </svg>
+                    <span id="serviceLabel">启动服务</span>
+                  </button>
+                  <button class="btn btn-secondary" id="btnRestart" type="button">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M13.5 6a5.8 5.8 0 1 0 .1 3.6M13.5 2v4h-4"/>
+                    </svg>
+                    重启服务
+                  </button>
+                </div>
+              </div>
+              <div class="btn-group" id="epActions">
+                <button class="btn btn-primary" id="btnOpenWeb" type="button">在Pure中打开</button>
+                <button class="btn btn-secondary" id="btnOpenBrowser" type="button" disabled>在浏览器中打开</button>
+                <button class="btn btn-ghost" id="btnDisconnectSsh" type="button" hidden>断开隧道</button>
+                <button class="btn btn-ghost" id="btnEditEp" type="button" aria-haspopup="dialog">编辑</button>
+                <button class="btn btn-ghost" id="btnResetEp" type="button" hidden>重置</button>
+                <button class="btn btn-ghost" id="btnRemoveEp" type="button" hidden>删除此地址</button>
+              </div>
+            </section>
           </div>
-          <div class="pane-body" data-section="appearance">
+          <div class="pane-body" data-section="appearance" hidden>
             <div class="cube-row" id="themeCubes">
               <button class="cube" data-theme="light" type="button" aria-pressed="false">
                 <svg width="20" height="20" viewBox="0 0 16 16" aria-hidden="true">
@@ -921,103 +1229,6 @@
                 </svg>
                 <span>跟随系统</span>
               </button>
-            </div>
-          </div>
-          <div class="pane-body" data-section="web" hidden>
-            <!-- Endpoint tab bar: 本机 / WSL / 自定义远程 + ＋添加 -->
-            <div class="ep-tabs" id="epTabs"></div>
-            <!-- Detail area for the selected tab: endpoint rows, or the
-                 「添加」 form (same row shape) -->
-            <div id="epDetailRows">
-              <!-- Add-remote form, shown when the 「添加」 tab is selected -->
-              <div class="ep-form" id="epForm" hidden>
-                <div class="row add">
-                  <div class="row-text">
-                    <div class="row-title">名称</div>
-                    <div class="row-desc" id="epFormNameDesc">这个远程 DSH 的显示名</div>
-                  </div>
-                </div>
-                <div class="row">
-                  <input id="epFormName" type="text" placeholder="如：家里服务器" maxlength="40" />
-                </div>
-                <div class="row add" id="rowUrl">
-                  <div class="row-text">
-                    <div class="row-title">地址</div>
-                    <div class="row-desc" id="epFormUrlDesc">远端 dsh web 的 URL，省略协议时默认 http（需在远端以 --trusted-host 声明本端主机）</div>
-                  </div>
-                </div>
-                <div class="row" id="rowUrlInput">
-                  <input id="epFormUrl" type="text" placeholder="192.168.1.10:3080 或 http://192.168.1.10:3080" />
-                </div>
-                <div class="row add" id="rowToken" hidden><div class="row-text"><div class="row-title">Token（可选）</div><div class="row-desc">旧版本无需 Token 可留空；粘贴含 ?token= 的完整地址会自动拆分。</div></div></div>
-                <div class="row" id="rowTokenInput" hidden><input id="epFormToken" type="password" autocomplete="off" placeholder="Token" /><div class="btn-group"><button class="btn btn-ghost" id="tokenVisibility" type="button">显示</button><label class="row-desc" id="clearTokenLabel" hidden><input id="clearToken" type="checkbox" /> 清除已保存凭据</label></div></div>
-                <div class="row add" id="rowPort">
-                  <div class="row-text">
-                    <div class="row-title">端口</div>
-                    <div class="row-desc">dsh web 监听的端口</div>
-                  </div>
-                </div>
-                <div class="row" id="rowPortInput">
-                  <input id="epFormPort" type="number" min="0" max="65535" placeholder="3080" />
-                </div>
-                <!-- Extra settings (local / WSL only): last, accent + * -->
-                <div class="row add extra" id="rowDsh" hidden>
-                  <div class="row-text">
-                    <div class="row-title" id="epFormDshTitle">启动命令 *</div>
-                    <div class="row-desc" id="epFormDshDesc">用于启动 dsh web 的可执行文件</div>
-                  </div>
-                </div>
-                <div class="row" id="rowDshInput" hidden>
-                  <input id="epFormDsh" type="text" placeholder="dsh" />
-                </div>
-                <div class="row row-actions">
-                  <div class="btn-group">
-                    <button class="btn btn-ghost" id="epFormCancel" type="button">取消</button>
-                    <button class="btn btn-primary" id="epFormSubmit" type="button">添加</button>
-                  </div>
-                </div>
-                <div class="ep-form-err" id="epFormErr" hidden></div>
-              </div>
-              <div id="epInfoRows">
-            <div class="row">
-              <div class="row-text">
-                <div class="row-title">连接状态</div>
-                <div class="row-desc" id="connDesc">dsh web 服务尚未启动</div>
-              </div>
-              <span class="pill"><i class="pill-dot" id="connDot"></i><span id="connText">未连接</span></span>
-            </div>
-            <div class="row">
-              <div class="row-text">
-                <div class="row-title">地址</div>
-                <div class="row-desc">dsh web 服务监听的 URL</div>
-              </div>
-              <div class="val val-wide" id="valUrl">—</div>
-            </div>
-            <div class="row">
-              <div class="row-text">
-                <div class="row-title">端口</div>
-                <div class="row-desc">dsh web 服务监听的端口</div>
-              </div>
-              <div class="val" id="valPort">—</div>
-            </div>
-            <div class="row">
-              <div class="row-text">
-                <div class="row-title">运行方式</div>
-                <div class="row-desc">该端点如何运行 dsh web</div>
-              </div>
-              <div class="val val-wide" id="valDsh">—</div>
-            </div>
-            <div class="row row-actions" id="epActions">
-              <div class="btn-group">
-                <button class="btn btn-primary" id="btnOpenWeb" type="button">打开 DSH Web</button>
-                <button class="btn btn-secondary" id="btnOpenBrowser" type="button" disabled>在浏览器中打开</button>
-                <button class="btn btn-ghost" id="btnRestart" type="button">重启 dsh 服务器</button>
-                <button class="btn btn-ghost" id="btnEditEp" type="button">编辑</button>
-                <button class="btn btn-ghost" id="btnResetEp" type="button" hidden>重置</button>
-                <button class="btn btn-ghost" id="btnRemoveEp" type="button" hidden>删除此地址</button>
-              </div>
-            </div>
-              </div>
             </div>
           </div>
           <div class="pane-body" data-section="shutdown" hidden>
@@ -1135,6 +1346,166 @@
       </div>
     </div>
   </div>
+  <dialog class="ep-dialog system-editor" id="windowsEditor" aria-labelledby="windowsEditorTitle">
+    <form autocomplete="off">
+      <fieldset class="ep-editor-fields">
+        <header>
+          <div>
+            <h2 id="windowsEditorTitle">编辑 Windows</h2>
+            <p></p>
+          </div>
+          <button class="ep-close" type="button" aria-label="关闭">
+            <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 3l10 10M3 13L13 3"/></svg>
+          </button>
+        </header>
+        <div class="ep-fields">
+          <label>显示名称
+            <input name="displayName" type="text" maxlength="40" required autofocus />
+          </label>
+          <label class="system-port">DSH Web 端口
+            <input name="port" type="number" min="0" max="65535" required />
+          </label>
+        </div>
+        <div>
+          <label>本机 DSH 启动命令
+            <input name="dsh" type="text" spellcheck="false" placeholder="dsh" />
+          </label>
+          <p class="dsh-hint"></p>
+        </div>
+        <div>
+          <label>自定义地址（可选）
+            <input name="url" type="text" spellcheck="false" />
+          </label>
+          <p>留空时使用本机回环地址和上方端口。</p>
+        </div>
+        <div class="ep-form-err" role="alert" hidden></div>
+        <footer>
+          <button class="btn btn-ghost" type="button">取消</button>
+          <button class="btn btn-primary" type="submit">保存</button>
+        </footer>
+      </fieldset>
+    </form>
+  </dialog>
+  <dialog class="ep-dialog system-editor" id="wslEditor" aria-labelledby="wslEditorTitle">
+    <form autocomplete="off">
+      <fieldset class="ep-editor-fields">
+        <header>
+          <div>
+            <h2 id="wslEditorTitle">编辑 WSL</h2>
+            <p></p>
+          </div>
+          <button class="ep-close" type="button" aria-label="关闭">
+            <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 3l10 10M3 13L13 3"/></svg>
+          </button>
+        </header>
+        <div class="ep-fields">
+          <label>显示名称
+            <input name="displayName" type="text" maxlength="40" required autofocus />
+          </label>
+          <label class="system-port">DSH Web 端口
+            <input name="port" type="number" min="0" max="65535" required />
+          </label>
+        </div>
+        <div>
+          <label>WSL 内的 DSH 路径
+            <input name="dsh" type="text" spellcheck="false" placeholder="自动检测 Linux 可执行文件" />
+          </label>
+          <p class="dsh-hint"></p>
+        </div>
+        <div>
+          <label>自定义地址（可选）
+            <input name="url" type="text" spellcheck="false" />
+          </label>
+          <p>留空时自动连接 WSL 内的 DSH Web。</p>
+        </div>
+        <div class="ep-form-err" role="alert" hidden></div>
+        <footer>
+          <button class="btn btn-ghost" type="button">取消</button>
+          <button class="btn btn-primary" type="submit">保存</button>
+        </footer>
+      </fieldset>
+    </form>
+  </dialog>
+  <dialog class="ep-dialog" id="epDialog" aria-labelledby="epDialogTitle">
+    <form id="epForm" method="dialog" autocomplete="off">
+      <fieldset id="epFields" class="ep-editor-fields">
+        <header>
+          <h2 id="epDialogTitle">添加远程连接</h2>
+          <button id="epFormClose" class="ep-close" type="button" aria-label="关闭">
+            <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 3l10 10M3 13L13 3"/></svg>
+          </button>
+        </header>
+        <div id="epModes" class="ep-modes" role="group" aria-label="连接模式">
+          <button type="button" id="linkMode" aria-pressed="true">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+              <path d="M8 6l2.5-2.5a4.2 4.2 0 0 1 6 6L14 12M6 8l-2.5 2.5a4.2 4.2 0 0 0 6 6L12 14M7 13l6-6"/>
+            </svg>
+            链接模式
+          </button>
+          <button type="button" id="sshMode" aria-pressed="false">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+              <rect x="1.7" y="3" width="16.6" height="14" rx="3"/><path d="M5.5 7l3 3-3 3M11 13h3.5"/>
+            </svg>
+            SSH 模式
+          </button>
+        </div>
+        <div class="ep-fields">
+          <label>名称
+            <input id="epFormName" type="text" maxlength="40" autofocus />
+          </label>
+        </div>
+        <div id="sshFields" hidden>
+          <div class="ep-fields">
+            <label>SSH 主机
+              <input id="sshHost" type="text" placeholder="主机名、IP 或配置别名" maxlength="255" />
+            </label>
+            <label class="ssh-list">系统 SSH 配置
+              <select id="sshAliases" disabled><option value="">读取中…</option></select>
+            </label>
+          </div>
+          <div class="ep-fields">
+            <label>用户名（可选）
+              <input id="sshUser" type="text" placeholder="使用 SSH 默认用户" maxlength="128" />
+            </label>
+            <label id="sshPortField">SSH 端口
+              <input id="sshPort" type="number" min="1" max="65535" placeholder="自动" />
+            </label>
+          </div>
+          <p id="sshHint">连接时通过 SSH 检测远端 DSH Web 和监听端口，不会启动服务。</p>
+        </div>
+        <label id="epAddress">地址
+          <input id="epFormUrl" type="text" autocomplete="off" spellcheck="false" aria-describedby="epFormUrlDesc" />
+        </label>
+        <p id="epFormUrlDesc"></p>
+        <div id="rowToken">
+          <label id="epTokenLabel"><input id="setToken" type="checkbox" aria-controls="tokenFields" />设置Token</label>
+          <div id="tokenFields" hidden>
+            <div class="ep-fields">
+              <input id="epFormToken" type="password" autocomplete="off" placeholder="Token" aria-label="DSH Web Token" aria-describedby="epTokenHint" />
+              <button class="btn btn-ghost" id="tokenVisibility" type="button">显示</button>
+            </div>
+            <p id="epTokenHint">地址中的 Token 会自动填入此处，原链接保持完整。</p>
+            <label id="clearTokenLabel" hidden><input id="clearToken" type="checkbox" /> 清除已保存凭据</label>
+          </div>
+        </div>
+        <div id="sshDshPortField" hidden>
+          <label id="dshPortLabel"><input id="setDshPort" type="checkbox" aria-controls="sshDshPort" />设置DSH端口</label>
+          <input id="sshDshPort" type="number" min="1" max="65535" placeholder="留空自动检测" aria-label="DSH Web 端口" hidden disabled />
+        </div>
+        <div id="sshForwardPortField" hidden>
+          <label id="forwardPortLabel"><input id="setForwardPort" type="checkbox" aria-controls="sshForwardPort" />设置本地转发端口</label>
+          <input id="sshForwardPort" type="number" min="1" max="65535" required placeholder="1–65535" aria-label="本地转发端口" aria-describedby="forwardPortHint" hidden disabled />
+          <p id="forwardPortHint"></p>
+        </div>
+        <div class="ep-form-err" id="epFormErr" role="alert" hidden></div>
+        <footer>
+          <button class="btn btn-ghost" id="epFormCancel" type="button">取消</button>
+          <button class="btn btn-primary" id="epFormSubmit" type="submit">添加</button>
+        </footer>
+      </fieldset>
+    </form>
+  </dialog>
+
   <dialog class="startup-dialog" id="startupDialog" aria-labelledby="startupDialogTitle">
     <h2 id="startupDialogTitle">选择启动页面</h2>
     <p>检测到 Windows 本机和 WSL 均可用。下次启动时默认打开哪个页面？暂不选择会先打开 Windows，下次仍会询问。</p>
@@ -1172,45 +1543,50 @@
       var brandVersion = $('brandVersion');
       var btnOpenWeb = $('btnOpenWeb');
       var btnOpenBrowser = $('btnOpenBrowser');
+      var btnService = $('btnService');
       var btnRestart = $('btnRestart');
+      var serviceError = null;
       var btnRemoveEp = $('btnRemoveEp');
       var btnEditEp = $('btnEditEp');
       var btnResetEp = $('btnResetEp');
       var epTabs = $('epTabs');
-      var epInfoRows = $('epInfoRows');
-      var epActions = $('epActions');
+      var epDialog = $('epDialog');
+      var epFields = $('epFields');
       var epForm = $('epForm');
       var epFormName = $('epFormName');
+      var sshFields = $('sshFields');
+      var sshAliases = $('sshAliases');
+      var sshHost = $('sshHost');
+      var sshUser = $('sshUser');
+      var sshPort = $('sshPort');
+      var setDshPort = $('setDshPort');
+      var sshDshPort = $('sshDshPort');
+      var setForwardPort = $('setForwardPort');
+      var sshForwardPort = $('sshForwardPort');
+      var aliasRequest = 0;
+      var sshProfiles = [];
+      var sshProfile = null;
       var epFormUrl = $('epFormUrl');
-      var epFormPort = $('epFormPort');
-      var epFormDsh = $('epFormDsh');
-      var epFormToken = $('epFormToken'); var rowToken = $('rowToken'); var rowTokenInput = $('rowTokenInput');
+      var tokenFromUrl = false;
+      var setToken = $('setToken'); var tokenFields = $('tokenFields');
+      var epFormToken = $('epFormToken'); var rowToken = $('rowToken');
       var tokenVisibility = $('tokenVisibility'); var clearToken = $('clearToken'); var clearTokenLabel = $('clearTokenLabel');
       var epFormSubmit = $('epFormSubmit');
       var epFormCancel = $('epFormCancel');
       var epFormErr = $('epFormErr');
-      var rowPort = $('rowPort');
-      var rowPortInput = $('rowPortInput');
-      var rowDsh = $('rowDsh');
-      var rowDshInput = $('rowDshInput');
-      var rowUrl = $('rowUrl');
-      var rowUrlInput = $('rowUrlInput');
-      var epFormNameDesc = $('epFormNameDesc');
-      var epFormDshTitle = $('epFormDshTitle');
-      var epFormDshDesc = $('epFormDshDesc');
       var epFormUrlDesc = $('epFormUrlDesc');
       var repoLink = $('repoLink');
       var footRepo = $('footRepo');
       var layoutSwitch = $('layoutSwitch');
-      var startupChoices = $('startupChoices'); var startupLocal = $('startupLocal'); var startupWsl = $('startupWsl');
-      var startupSave = $('startupSave'); var startupStatus = $('startupStatus'); var startupDialog = $('startupDialog');
+      var startupChoices = $('startupChoices'); var startupLocal = $('startupLocal'); var startupWslDetail = $('startupWslDetail');
+      var startupStatus = $('startupStatus'); var startupDialog = $('startupDialog');
       var startupPromptLocal = $('startupPromptLocal'); var startupPromptWsl = $('startupPromptWsl'); var startupPromptLater = $('startupPromptLater');
       var startupPromptStatus = $('startupPromptStatus');
       var cubes = Array.prototype.slice.call(document.querySelectorAll('#themeCubes .cube'));
       var navCells = Array.prototype.slice.call(document.querySelectorAll('#navList .nav-cell'));
       var heads = Array.prototype.slice.call(document.querySelectorAll('.pane-head'));
       var bodies = Array.prototype.slice.call(document.querySelectorAll('.pane-body'));
-      var SECTIONS = ['startup', 'appearance', 'web', 'shutdown', 'changelog', 'about'];
+      var SECTIONS = ['startup', 'appearance', 'shutdown', 'changelog', 'about'];
 
       // 关机 section: the five switches mirror info.settings (push-based
       // resync like the rest of the page); each change awaits the shell.
@@ -1256,17 +1632,16 @@
 
       var lastInfo = null;
       var eps = []; // latest endpoint snapshot from the shell
-      // Tab currently selected on THIS page: an endpoint id, or '__add__' for
-      // the 添加 tab. Normally mirrors info.activeEndpoint; main is
-      // authoritative (each push resyncs), except while the 添加 tab is open.
       var selectedTab = 'local';
-      var pendingAdd = false; // a successful add is in flight; main will switch
-      var editingId = null; // endpoint currently being edited (null = not editing)
+      var editingEndpoint = null; // Snapshot for the dialog, independent of live status updates.
       var lastTabsHtml = '';
       var changelogLanguage = 'zh'; // Independent of the system locale.
       var changelogRequest = 0;
       var changelogExpanded = { zh: Object.create(null), en: Object.create(null) };
-      var startupCandidate = 'local'; var startupState = null; var startupSaving = false; var startupFeedback = ''; var startupPromptClosed = false; var startupPromptPending = false; var startupPageSeen = null;
+      var startupState = null;
+      var startupPendingPage = null;
+      var startupError = '';
+      var startupPromptClosed = false; var startupPromptPending = false;
       var updateBusy = false;
       var updateChecking = false;
       var updateDownloading = false;
@@ -1281,12 +1656,17 @@
       }
 
       function showPane(name) {
-        if (SECTIONS.indexOf(name) === -1) name = 'appearance';
+        if (SECTIONS.indexOf(name) === -1) name = 'startup';
+        document.querySelector('.content-bottom').scrollTop = 0;
         navCells.forEach(function (c) {
           c.classList.toggle('active', c.getAttribute('data-section') === name);
         });
         heads.forEach(function (h) { h.hidden = h.getAttribute('data-section') !== name; });
         bodies.forEach(function (b) { b.hidden = b.getAttribute('data-section') !== name; });
+        if (name === 'startup' && api) {
+          serviceError = null;
+          api.probeAllEndpoints();
+        }
         if (name === 'changelog' && api) loadChangelog(changelogLanguage);
       }
 
@@ -1422,7 +1802,7 @@
       }
 
       function handleRequestedSection(section) {
-        if (section === 'about') showPane('about');
+        if (section === 'about' || section === 'startup') showPane(section);
       }
 
       // Full-window vs centered-card layout (persisted by the shell). Applied
@@ -1443,25 +1823,64 @@
         });
       }
 
+      function syncStartupCards() {
+        var remote = eps.filter(function (ep) { return ep.kind === 'custom'; });
+        var cards = Array.from(startupChoices.querySelectorAll('.startup-remote'));
+        remote.forEach(function (ep, index) {
+          var button = cards[index] || $('remoteStartupCard').content.firstElementChild.cloneNode(true);
+          button.dataset.startupPage = ep.id;
+          button.classList.toggle('is-ssh', !!ep.ssh);
+          button.title = ep.name;
+          button.querySelector('.startup-name').textContent = ep.name;
+          button.querySelector('.startup-detail').textContent = ep.ssh ? 'SSH 隧道' : '远程链接';
+          if (!cards[index]) startupChoices.appendChild(button);
+        });
+        cards.slice(remote.length).forEach(function (button) { button.remove(); });
+        $('startupWsl').hidden = lastInfo.platform !== 'win32';
+        var wsl = eps.find(function (ep) { return ep.kind === 'wsl'; });
+        $('startupWslName').textContent = wsl?.name || 'WSL';
+        $('startupWsl').title = wsl?.name || 'WSL';
+      }
+
       function applyStartup(startup, platform) {
         startupState = startup && typeof startup === 'object' ? startup : null;
         var state = startupState || {};
-        var localLabel = platform === 'win32' ? 'Windows' : '本机';
+        var pages = lastInfo?.endpoints || [];
+        var localLabel = pages.find(function (ep) { return ep.kind === 'local'; })?.name || (platform === 'win32' ? 'Windows' : '本机');
+        var selected = pages.find(function (ep) { return ep.id === state.page; });
         startupLocal.textContent = localLabel;
-        startupWsl.disabled = !state.wslAvailable || state.detecting || startupSaving;
-        var authoritativePage = state.page === 'pure' || state.page === 'wsl' ? state.page : 'local';
-        if (!startupSaving && (startupPageSeen === null || startupPageSeen !== authoritativePage)) startupCandidate = authoritativePage;
-        startupPageSeen = authoritativePage;
+        startupLocal.title = localLabel;
+        var wslReady = state.wslAvailable && !state.detecting;
+        startupWslDetail.textContent = state.detecting ? '正在检测环境…' : wslReady ? '连接 Linux 环境' : 'WSL 暂不可用';
+        var selectedPage = startupPendingPage || state.page || 'local';
         Array.prototype.slice.call(startupChoices.querySelectorAll('[data-startup-page]')).forEach(function (button) {
-          var selected = button.getAttribute('data-startup-page') === startupCandidate;
-          button.classList.toggle('selected', selected); button.setAttribute('aria-pressed', selected ? 'true' : 'false');
-          button.disabled = startupSaving || (button.getAttribute('data-startup-page') === 'wsl' && (!state.wslAvailable || state.detecting));
+          var page = button.getAttribute('data-startup-page');
+          button.setAttribute('aria-pressed', page === selectedPage ? 'true' : 'false');
+          button.disabled = !!startupPendingPage || (page === 'wsl' && !wslReady);
         });
-        startupSave.disabled = startupSaving || (state.page !== null && startupCandidate === state.page);
-        if (state.detecting) startupStatus.textContent = '正在检测 WSL…';
-        else if (startupFeedback) startupStatus.textContent = startupFeedback;
-        else if (state.page === null) startupStatus.textContent = '尚未设置：默认 ' + localLabel + '；检测到双环境时下次仍会询问。';
-        else startupStatus.textContent = '已设置为“' + (state.page === 'pure' ? '桌面端配置' : state.page === 'wsl' ? 'WSL' : localLabel) + '”。';
+        if (startupPendingPage) startupStatus.textContent = '正在保存…';
+        else if (startupError) startupStatus.textContent = startupError;
+        else if (selectedPage === 'wsl' && !wslReady) startupStatus.textContent = state.detecting ? '正在检测 WSL…' : 'WSL 暂不可用，已保留启动偏好。';
+        else if (!state.page) startupStatus.textContent = '默认 ' + localLabel + '，点击卡片即可保存，下次启动时生效。';
+        else startupStatus.textContent = '已自动保存，下次启动时打开' + (state.page === 'pure' ? '桌面端配置' : '「' + (selected?.name || (state.page === 'wsl' ? 'WSL' : localLabel)) + '」') + '。';
+      }
+
+      async function saveStartupSelection(page) {
+        if (startupPendingPage || !startupState || page === startupState.page) return;
+        if (page === 'wsl' && (!startupState.wslAvailable || startupState.detecting)) return;
+        startupPendingPage = page;
+        startupError = '';
+        applyStartup(startupState, lastInfo && lastInfo.platform);
+        try {
+          var result = await api.setStartupPage(page);
+          if (result && result.ok) startupState = Object.assign({}, startupState, { page: page });
+          else startupError = (result && result.error) || '保存失败，请重试。';
+        } catch (err) {
+          startupError = '保存失败，请重试。';
+        } finally {
+          startupPendingPage = null;
+          applyStartup(startupState, lastInfo && lastInfo.platform);
+        }
       }
 
       function chooseStartupPrompt(page) {
@@ -1498,81 +1917,247 @@
         return null;
       }
 
-      // What the detail area shows: the 添加 form, the 编辑 form, or endpoint info.
-      function formState() {
-        if (selectedTab === '__add__') return { mode: 'add', ep: null };
-        if (editingId !== null) {
-          for (var i = 0; i < eps.length; i++) {
-            if (eps[i].id === editingId) return { mode: 'edit', ep: eps[i] };
+      function matchingSshProfile() {
+        if (!sshProfile || epFormName.value !== sshProfile.alias.slice(0, 40) ||
+            sshHost.value !== sshProfile.host || sshUser.value !== sshProfile.user ||
+            sshPort.value !== String(sshProfile.port)) return null;
+        return sshProfile;
+      }
+
+      function syncSshSelection() {
+        sshAliases.value = matchingSshProfile()?.alias || '';
+      }
+
+      function selectSshProfile(profile, editing) {
+        sshProfile = profile;
+        if (!editing) epFormName.value = profile.alias.slice(0, 40);
+        sshHost.value = profile.host;
+        if (!editing || !sshUser.value) sshUser.value = profile.user;
+        if (!editing || !sshPort.value) sshPort.value = profile.port;
+        syncSshSelection();
+      }
+
+      async function loadSshAliases() {
+        var request = ++aliasRequest;
+        sshAliases.disabled = true;
+        sshAliases.replaceChildren(new Option('读取中…', ''));
+        var profiles;
+        try { profiles = await api.getSshAliases(); } catch (err) { profiles = []; }
+        if (request !== aliasRequest || sshFields.hidden) return;
+        sshProfiles = profiles;
+        sshAliases.replaceChildren(new Option(profiles.length ? '选择主机 (' + profiles.length + ')' : '未发现主机', ''));
+        profiles.forEach(function (p) { sshAliases.add(new Option(p.alias, p.alias)); });
+        sshAliases.disabled = !profiles.length;
+        if (sshProfile) {
+          sshProfile = profiles.find(function (p) { return p.alias === sshProfile.alias; }) || null;
+          syncSshSelection();
+        } else if (editingEndpoint?.ssh && sshHost.value === editingEndpoint.ssh.host) {
+          var saved = profiles.find(function (p) { return p.alias === sshHost.value; });
+          if (saved) selectSshProfile(saved, true);
+        }
+      }
+
+      function syncDshPortField() {
+        var enabled = !sshFields.hidden && setDshPort.checked;
+        sshDshPort.hidden = sshDshPort.disabled = !enabled;
+      }
+
+      function syncForwardPortField() {
+        var manual = !sshFields.hidden && setForwardPort.checked;
+        sshForwardPort.hidden = sshForwardPort.disabled = !manual;
+        var saved = editingEndpoint?.sshLocalPort;
+        $('forwardPortHint').textContent = manual
+          ? '仅监听本机 127.0.0.1，重新连接后生效。'
+          : saved && !editingEndpoint.sshLocalPortManual
+            ? '已自动分配 ' + saved + '，重连时复用此端口。'
+            : '从 51230 起自动分配可用端口，重连时复用。';
+      }
+
+      function sshFormValues() {
+        var remotePort = setDshPort.checked ? sshDshPort.value : '';
+        // Keep the alias as the SSH destination so IdentityFile, ProxyJump and
+        // future config changes still apply. Only persist explicit overrides.
+        var profile = matchingSshProfile();
+        var saved = editingEndpoint?.ssh;
+        var user = sshUser.value.trim();
+        var port = sshPort.value;
+        // Editing only the Web port or token must not detach a saved alias with overrides.
+        if (!profile && sshProfile && saved?.host === sshProfile.alias &&
+            epFormName.value === editingEndpoint.name && sshHost.value === sshProfile.host &&
+            user === (saved.user || sshProfile.user) && port === String(saved.port || sshProfile.port)) {
+          return { host: saved.host, user: saved.user || '', port: saved.port || '', remotePort: remotePort };
+        }
+        var sameAlias = profile && saved?.host === profile.alias;
+        return {
+          host: profile ? profile.alias : sshHost.value.trim(),
+          user: profile && user === profile.user && !(sameAlias && saved.user) ? '' : user,
+          port: profile && port === String(profile.port) && !(sameAlias && saved.port) ? '' : port,
+          remotePort: remotePort
+        };
+      }
+
+      function setConnectionMode(ssh) {
+        $('linkMode').setAttribute('aria-pressed', String(!ssh));
+        $('sshMode').setAttribute('aria-pressed', String(ssh));
+        $('epAddress').hidden = epFormUrlDesc.hidden = epFormUrl.disabled = ssh;
+        epFormUrl.required = !ssh;
+        sshFields.hidden = $('sshDshPortField').hidden = $('sshForwardPortField').hidden = !ssh;
+        sshHost.required = ssh;
+        sshHost.disabled = sshUser.disabled = sshPort.disabled = !ssh;
+        syncDshPortField();
+        syncForwardPortField();
+        $('epTokenHint').hidden = ssh;
+        if (editingEndpoint && editingEndpoint.hasToken) epFormToken.placeholder = '更换连接目标时需重新填写或清除';
+        epFormErr.hidden = true;
+        if (ssh) loadSshAliases();
+        else syncUrlToken();
+      }
+
+      function openSystemEditor(ep) {
+        var wsl = ep.kind === 'wsl';
+        var dialog = $(wsl ? 'wslEditor' : 'windowsEditor');
+        var header = dialog.querySelector('header');
+        var form = dialog.querySelector('form');
+        var fields = form.elements;
+        var error = form.querySelector('.ep-form-err');
+        var windows = lastInfo.platform === 'win32';
+        var detected = wsl ? ep.wslDsh : ep.detectedDsh;
+        if (!header.querySelector('svg.startup-art')) {
+          header.prepend(startupChoices.querySelector('[data-startup-page="' + ep.kind + '"] svg').cloneNode(true));
+        }
+        header.querySelector('h2').textContent = wsl ? '编辑 WSL' : windows ? '编辑 Windows' : '编辑本机';
+        header.querySelector('p').textContent = wsl ? 'Linux 发行版 · ' + (ep.distro || '自动检测') : '本机 DSH Web';
+        form.querySelector('.dsh-hint').textContent = detected ? '检测到 ' + detected :
+          wsl ? '留空自动检测，或填写 Linux 路径，如 /usr/local/bin/dsh。' : '可填写命令名或可执行文件的完整路径，留空恢复默认。';
+        fields.displayName.value = ep.name;
+        fields.port.value = ep.port;
+        fields.dsh.value = (wsl ? ep.dshOverride : ep.dsh) || '';
+        fields.url.value = ep.urlOverride || '';
+        fields.port.oninput = function () {
+          fields.url.placeholder = Number(fields.port.value) ? 'http://127.0.0.1:' + fields.port.value : '自动获取地址';
+        };
+        fields.port.oninput();
+        error.hidden = true;
+        form.onsubmit = async function (event) {
+          event.preventDefault();
+          var fieldset = form.querySelector('fieldset');
+          if (fieldset.disabled) return;
+          var patch = { name: fields.displayName.value.trim(), port: fields.port.valueAsNumber,
+            dsh: fields.dsh.value.trim(), url: fields.url.value.trim() };
+          if (!patch.name) {
+            error.textContent = '请输入显示名称。';
+            error.hidden = false;
+            return;
           }
-        }
-        return { mode: 'detail', ep: null };
+          error.hidden = true;
+          fieldset.disabled = true;
+          try {
+            var result = await api.editEndpoint(ep.id, patch);
+            if (result && result.ok) {
+              dialog.close();
+              api.probeEndpoint(ep.id);
+              return;
+            }
+            error.textContent = result?.error || '保存失败';
+          } catch {
+            error.textContent = '保存失败，请重试。';
+          } finally {
+            fieldset.disabled = false;
+          }
+          error.hidden = false;
+        };
+        dialog.showModal();
+        dialog.scrollTop = 0;
       }
 
-      // Configure the form for its current mode. Unified row order:
-      // 名称 → 地址 → 端口; local / WSL end with an extra * setting
-      // (启动命令 / WSL 内 dsh 路径). 添加 shows only 名称 + 地址.
-      function renderFormMode() {
-        var fs = formState();
-        if (fs.mode === 'detail') return;
-        var isAdd = fs.mode === 'add';
-        var kind = isAdd ? 'custom' : fs.ep.kind;
-        epFormNameDesc.textContent = isAdd ? '这个远程 DSH 的显示名' : '端点的显示名';
-        epFormName.placeholder = isAdd ? '如：家里服务器' : '如：Windows / WSL';
-        rowUrl.hidden = false;
-        rowUrlInput.hidden = false;
-        rowPort.hidden = isAdd;
-        rowPortInput.hidden = isAdd;
-        rowDsh.hidden = isAdd;
-        rowDshInput.hidden = isAdd;
-        var isCustom = kind === 'custom';
-        rowToken.hidden = !isCustom;
-        rowTokenInput.hidden = !isCustom;
-        clearTokenLabel.hidden = !isCustom || isAdd || !(fs.ep && fs.ep.hasToken);
-        if (!isAdd && kind === 'wsl') {
-          epFormDshTitle.textContent = 'WSL 内 dsh 路径 *';
-          epFormDshDesc.textContent = '留空 = 自动检测（npm 全局位置）';
-          epFormDsh.placeholder = fs.ep.wslDsh ? ('检测值：' + fs.ep.wslDsh) : '留空自动检测';
-        } else if (!isAdd) {
-          epFormDshTitle.textContent = '启动命令 *';
-          epFormDshDesc.textContent = '用于启动 dsh web 的可执行文件';
-          epFormDsh.placeholder = 'dsh';
-        }
-        if (isAdd) {
-          epFormUrlDesc.textContent = '远端 dsh web 的 URL，省略协议时默认 http（需在远端以 --trusted-host 声明本端主机）';
-          epFormUrl.placeholder = '192.168.1.10:3080 或 http://192.168.1.10:3080';
-        } else if (kind === 'custom') {
-          epFormUrlDesc.textContent = '远端 dsh web 的 URL，省略协议时默认 http；改服务器地址时需重新输入 Token 或清除';
-          epFormUrl.placeholder = '192.168.1.10:3080 或 http://192.168.1.10:3080';
-        } else {
-          epFormUrlDesc.textContent =
-            '留空 = 自动（本机 127.0.0.1 / WSL 发行版 IP + 端口）；填写后直接使用该地址连接';
-          epFormUrl.placeholder = '留空自动，如 http://127.0.0.1:3080';
-        }
-        epFormSubmit.textContent = isAdd ? '添加' : '保存';
-        epFormCancel.textContent = isAdd ? '取消' : '返回';
-      }
-
-      function fillFormForAdd() {
-        epFormName.value = '';
-        epFormUrl.value = '';
-        epFormPort.value = '';
-        epFormDsh.value = '';
+      function openEndpointDialog(ep) {
+        editingEndpoint = ep;
+        sshProfile = null;
+        epForm.reset();
         clearTokenForm();
         epFormErr.hidden = true;
+        $('epDialogTitle').textContent = ep ? '编辑连接' : '添加远程连接';
+        epFormSubmit.textContent = ep ? '保存' : '添加';
+        epFormName.value = ep ? ep.name : '';
+        epFormName.placeholder = '家里的服务器';
+        epFormName.required = true;
+        epFormUrl.value = ep && !ep.ssh ? ep.url || '' : '';
+        if (ep && ep.ssh) {
+          sshHost.value = ep.ssh.host;
+          sshUser.value = ep.ssh.user || '';
+          sshPort.value = ep.ssh.port || '';
+          sshDshPort.value = ep.ssh.remotePort || '';
+          setDshPort.checked = Boolean(ep.ssh.remotePort);
+          sshForwardPort.value = ep.sshLocalPort || '';
+          setForwardPort.checked = !!ep.sshLocalPortManual;
+        }
+        setConnectionMode(Boolean(ep && ep.ssh));
+        epFormUrl.placeholder = '192.168.1.10:3080 或 https://example.com';
+        clearTokenLabel.hidden = !ep || !ep.hasToken;
+        epFormUrlDesc.textContent = ep
+          ? '更换服务器地址时，请重新输入 Token 或清除已保存凭据。'
+          : '请填写本机可访问的 DSH Web 地址。省略协议时默认使用 HTTP。';
+        epDialog.showModal();
+        epDialog.scrollTop = 0;
       }
 
-      function fillFormForEdit(ep) {
-        epFormName.value = ep.name || '';
-        epFormUrl.value = ep.kind === 'custom' ? ep.url || '' : ep.urlOverride || '';
-        epFormPort.value = ep.port != null ? String(ep.port) : '';
-        epFormDsh.value = ep.kind === 'wsl' ? ep.dshOverride || '' : ep.dsh || '';
+      function closeEndpointDialog() {
+        // Clear credentials immediately, even when the page is hidden and close events are delayed.
+        epDialog.close();
+        aliasRequest++;
+        editingEndpoint = null;
+        epForm.reset();
         clearTokenForm();
-        if (ep.kind === 'custom' && ep.hasToken) epFormToken.placeholder = '已保存（留空保持不变）';
+      }
+
+      async function submitEndpoint(event) {
+        event.preventDefault();
+        if (epFields.disabled) return;
+        var ep = editingEndpoint;
         epFormErr.hidden = true;
+        var url = epFormUrl.value.trim();
+        var token = setToken.checked ? epFormToken.value : '';
+        if (sshFields.hidden) {
+          var split = splitTokenUrl(url);
+          if (split.error || (split.token && (clearToken.checked || (token && token !== split.token)))) {
+            epFormErr.textContent = split.error || '地址中的 Token 与下方设置冲突，请检查或移除链接中的 Token。';
+            epFormErr.hidden = false;
+            return;
+          }
+          // Keep the pasted URL intact in the editor, but never send its token in the URL.
+          url = split.url;
+          token = split.token || token;
+        }
+        var patch = { name: epFormName.value.trim(), url: url };
+        patch.ssh = sshFields.hidden ? null : sshFormValues();
+        if (patch.ssh) {
+          patch.url = '';
+          patch.sshLocalPort = setForwardPort.checked ? sshForwardPort.valueAsNumber : null;
+        }
+        if (clearToken.checked) patch.token = '';
+        else if (token !== '') patch.token = token;
+        epFields.disabled = true;
+        var failure = ep ? '保存失败' : '添加失败';
+        try {
+          var res = ep ? await api.editEndpoint(ep.id, patch) : await api.addEndpoint(patch.name, patch.url, token, patch.ssh, patch.sshLocalPort);
+          if (res && res.ok) {
+            closeEndpointDialog();
+            if (ep) api.probeEndpoint(ep.id);
+            return;
+          }
+          epFormErr.textContent = (res && res.error) || failure;
+        } catch (err) {
+          epFormErr.textContent = failure + '（IPC 无响应）';
+        } finally {
+          epFields.disabled = false;
+        }
+        epFormErr.hidden = false;
+        epFormErr.scrollIntoView({ block: 'nearest' });
       }
 
       function clearTokenForm() {
+        setToken.checked = false; tokenFields.hidden = true;
+        tokenFromUrl = false;
         epFormToken.value = ''; epFormToken.type = 'password'; epFormToken.placeholder = 'Token';
         clearToken.checked = false; tokenVisibility.textContent = '显示';
       }
@@ -1592,50 +2177,65 @@
         } catch (_error) { return { url: input, token: null }; }
       }
 
-      function absorbUrlToken() {
-        var split = splitTokenUrl(epFormUrl.value);
-        if (split.error) { epFormErr.textContent = split.error; epFormErr.hidden = false; return false; }
-        if (split.token === null) return true;
-        if (epFormToken.value !== '') {
-          epFormErr.textContent = '地址中的 Token 与独立 Token 输入冲突，请只保留一个。'; epFormErr.hidden = false;
-          return false;
+      function syncUrlToken() {
+        var token = splitTokenUrl(epFormUrl.value).token;
+        if (token) {
+          epFormToken.value = token;
+          clearToken.checked = false;
+        } else if (tokenFromUrl) {
+          epFormToken.value = '';
         }
-        epFormUrl.value = split.url; epFormToken.value = split.token;
-        return true;
+        tokenFromUrl = Boolean(token);
       }
 
-      // Endpoint tab bar (本机 / WSL / custom + an 「添加」 tab). Diffed by
+      // Endpoint tab bar (本机 / WSL / custom). Diffed by
       // HTML so the 5 s status push doesn't needlessly rebuild the buttons.
       function renderEndpoints() {
         if (!epTabs) return;
         var html = eps.map(function (e) {
           return (
             '<button class="ep-tab' + (e.id === selectedTab ? ' active' : '') + '" data-ep="' +
-            esc(e.id) + '" type="button"><span class="ep-dot ' + esc(e.status || 'unknown') +
+            esc(e.id) + '" type="button"><span class="ep-dot ' + esc(e.checking || e.serviceAction ? 'starting' : e.status || 'unknown') +
             '"></span><span>' + esc(e.name) + '</span></button>'
           );
         }).join('');
-        html +=
-          '<button class="ep-tab ep-add' + (selectedTab === '__add__' ? ' active' : '') +
-          '" id="epAddBtn" type="button"><span>＋ 添加</span></button>';
         if (html === lastTabsHtml) return;
         lastTabsHtml = html;
         epTabs.innerHTML = html;
       }
 
-      // Detail rows + action buttons for the SELECTED tab: an endpoint's info,
-      // or the 添加 / 编辑 form.
+      function renderSshReport(ep) {
+        $('sshReport').hidden = !ep?.ssh;
+        $('sshLocalPortRow').hidden = !ep?.ssh;
+        $('sshLocalPort').textContent = ep?.sshLocalPort || '—';
+        $('portLabel').textContent = ep?.ssh ? 'DSH 端口' : '端口';
+        if (!ep?.ssh) return;
+        var report = ep.sshReport;
+        var ports = report?.ports || [];
+        var pending = report || ep.status === 'error' ? '未知' : ep.sshOpening ? '检测中' : '待检测';
+        $('sshInstalled').textContent = report?.installed == null ? pending : report.installed ? '已安装' : '未找到';
+        $('sshState').textContent = report?.state === 'running' ? '运行中' : report?.state === 'unseen' ? '未检测到' : pending;
+        $('sshPorts').textContent = ports.length ? ports.join('、') : '—';
+        $('sshCheckedAt').textContent = report?.checkedAt
+          ? '上次检测 ' + new Date(report.checkedAt).toLocaleTimeString('zh-CN', { hour12: false }) : '';
+        valPort.textContent = ep.ssh.remotePort ? String(ep.ssh.remotePort)
+          : ports.length === 1 ? ports[0] + '（自动）' : '自动检测';
+      }
+
       function applyEndpointDetail() {
-        var fs = formState();
-        if (epForm) epForm.hidden = fs.mode === 'detail';
-        if (epInfoRows) epInfoRows.hidden = fs.mode !== 'detail';
-        if (fs.mode !== 'detail') return;
         var ep = activeEpObj();
         var st = ep ? ep.status : 'unknown';
-        if (st === 'online') {
+        var action = ep && ep.serviceAction;
+        var checking = ep && (ep.checking || ep.sshOpening);
+        var busy = !ep || !!action || !!checking || st === 'starting';
+        if (checking || action) {
+          connDot.className = 'pill-dot warn';
+          connText.textContent = ep.sshOpening ? (ep.sshReport ? '建立隧道中' : '检测远端中') : checking ? '检测中' : action === 'stop' ? '关闭中' : action === 'restart' ? '重启中' : '启动中';
+          connDesc.textContent = '';
+        } else if (st === 'online') {
           connDot.className = 'pill-dot ok';
           connText.textContent = '已连接';
-          connDesc.textContent = ep.url || '';
+          connDesc.textContent = '';
         } else if (st === 'starting') {
           connDot.className = 'pill-dot warn';
           connText.textContent = '启动中';
@@ -1650,21 +2250,19 @@
           connDesc.textContent = ep.detail || '服务未运行';
         } else {
           connDot.className = 'pill-dot';
-          connText.textContent = '未启动';
-          connDesc.textContent =
-            ep && ep.kind === 'wsl'
-              ? '点击「打开 DSH Web」在 WSL 中复用或自动启动'
-              : ep && ep.kind === 'custom'
-                ? '点击「打开 DSH Web」连接远程 dsh web'
-                : '点击「打开 DSH Web」自动复用或启动';
+          connText.textContent = '未连接';
+          connDesc.textContent = ep && (ep.detail || (ep.ssh ? '打开时检测远端 DSH 并建立 SSH 隧道。' : '')) || '';
         }
+        if (serviceError && ep && serviceError.id === ep.id && !busy) connDesc.textContent = serviceError.message;
         // Rows
         if (valUrl) {
-          if (ep && ep.url) valUrl.textContent = ep.url;
+          if (ep && ep.ssh) valUrl.textContent = (ep.ssh.user ? ep.ssh.user + '@' : '') + ep.ssh.host + (ep.ssh.port ? ':' + ep.ssh.port : '');
+          else if (ep && ep.url) valUrl.textContent = ep.url;
           else if (ep && (ep.kind === 'local' || ep.kind === 'wsl')) valUrl.textContent = '127.0.0.1';
           else valUrl.textContent = '—';
         }
-        if (valPort) {
+        renderSshReport(ep);
+        if (valPort && !ep?.ssh) {
           if (ep && (ep.kind === 'local' || ep.kind === 'wsl')) {
             valPort.textContent = ep.port != null ? String(ep.port) : (lastInfo && lastInfo.port != null ? String(lastInfo.port) : '—');
           } else if (ep && ep.url) {
@@ -1680,20 +2278,41 @@
         }
         if (valDsh) {
           if (!ep) valDsh.textContent = '—';
-          else if (ep.kind === 'local') valDsh.textContent = lastInfo && lastInfo.dshBin ? lastInfo.dshBin : 'dsh';
+          else if (ep.kind === 'local') valDsh.textContent = ep.dsh || (lastInfo && lastInfo.dshBin) || 'dsh';
           else if (ep.kind === 'wsl') valDsh.textContent = 'wsl → ' + (ep.wslDsh || 'dsh');
+          else if (ep.ssh) valDsh.textContent = 'SSH 隧道';
           else valDsh.textContent = '远程地址（本端不启动）';
         }
-        // Actions: hidden while the endpoint cannot succeed (error, e.g. WSL
-        // without dsh installed, or starting) — the row above explains why.
-        // unknown / offline keep 「打开 DSH Web」 as the spawn / retry entry.
-        var showActions = st === 'online' || st === 'unknown' || st === 'offline';
-        if (epActions) epActions.hidden = !showActions;
-        if (btnRestart) btnRestart.hidden = !ep || ep.kind === 'custom';
+        var localService = ep && ep.kind !== 'custom';
+        var running = ep && (ep.serviceRunning || action === 'restart');
+        var external = running && !ep.canStopService && !busy;
+        $('epService').hidden = !localService;
+        $('serviceLabel').textContent = running ? '关闭服务' : '启动服务';
+        $('serviceInfo').textContent = external ? '请在原终端管理此服务' : '服务管理';
+        btnService.disabled = busy || external;
+        btnRestart.disabled = busy || !running || external;
+        btnOpenWeb.disabled = busy;
+        btnEditEp.disabled = btnResetEp.disabled = busy;
         if (btnEditEp) btnEditEp.hidden = !ep;
         if (btnResetEp) btnResetEp.hidden = !ep || ep.kind === 'custom';
+        $('btnDisconnectSsh').hidden = !(ep && ep.ssh && ep.url);
+        $('btnDisconnectSsh').disabled = busy;
         if (btnRemoveEp) btnRemoveEp.hidden = !ep || ep.kind !== 'custom';
-        if (btnOpenBrowser) btnOpenBrowser.disabled = !(ep && ep.url);
+        if (btnOpenBrowser) btnOpenBrowser.disabled = busy || (!ep.url && !ep.ssh);
+      }
+
+      async function manageService(action) {
+        var ep = activeEpObj();
+        if (!ep || ep.kind === 'custom') return;
+        serviceError = null;
+        btnService.disabled = btnRestart.disabled = true;
+        try {
+          var result = await api.manageService(ep.id, action);
+          if (!result || !result.ok) serviceError = { id: ep.id, message: (result && result.error) || '服务操作失败。' };
+        } catch (err) {
+          serviceError = { id: ep.id, message: '服务操作失败，请重试。' };
+        }
+        applyEndpointDetail();
       }
 
       function esc(s) {
@@ -1854,23 +2473,13 @@
           'Electron ' + (v.electron || '—') + ' · Chromium ' + (v.chrome || '—') + ' · Node ' + (v.node || '—');
         valPlatform.textContent = platformName(info.platform);
         if (info.releaseUpdate && typeof info.releaseUpdate === 'object') applyReleaseUpdate(info.releaseUpdate);
+        eps = Array.isArray(info.endpoints) ? info.endpoints : [];
+        syncStartupCards();
         applyStartup(info.startup, info.platform);
         maybeShowStartupPrompt(info.startup);
-        // DSH Web endpoint state (tab bar + detail rows). Main is
-        // authoritative for the selected endpoint — but while the 添加 tab is
-        // open we keep it (until a successful add makes main switch over).
-        eps = Array.isArray(info.endpoints) ? info.endpoints : [];
-        // An edited endpoint may have been removed/changed behind us.
-        if (editingId !== null) {
-          var found = false;
-          for (var i = 0; i < eps.length; i++) if (eps[i].id === editingId) found = true;
-          if (!found) editingId = null;
-        }
-        if (pendingAdd && info.activeEndpoint) {
-          selectedTab = info.activeEndpoint;
-          pendingAdd = false;
-        } else if (selectedTab !== '__add__') {
-          selectedTab = info.activeEndpoint || 'local';
+        selectedTab = info.activeEndpoint || 'local';
+        if (epDialog.open && editingEndpoint && !eps.some(function (ep) { return ep.id === editingEndpoint.id; })) {
+          closeEndpointDialog();
         }
         renderEndpoints();
         applyEndpointDetail();
@@ -1908,11 +2517,44 @@
         changelogEn.addEventListener('click', function () { loadChangelog('en'); });
         changelogRetry.addEventListener('click', function () { loadChangelog(changelogLanguage); });
         loadChangelog('zh');
-        epFormUrl.addEventListener('change', function () {
-          var fs = formState();
-          if (fs.mode === 'add' || (fs.ep && fs.ep.kind === 'custom')) absorbUrlToken();
+        $('epModes').addEventListener('click', function (event) {
+          var button = event.target.closest('button');
+          if (!button || button.getAttribute('aria-pressed') === 'true') return;
+          clearTokenForm();
+          setConnectionMode(button.id === 'sshMode');
         });
-        epFormToken.addEventListener('input', function () { if (epFormToken.value !== '') clearToken.checked = false; });
+        sshAliases.addEventListener('change', function () {
+          var selected = sshProfiles.find(function (p) { return p.alias === sshAliases.value; });
+          if (selected) selectSshProfile(selected, false);
+          else sshProfile = null;
+        });
+        [epFormName, sshHost, sshUser, sshPort].forEach(function (field) {
+          field.addEventListener('input', syncSshSelection);
+        });
+        setDshPort.addEventListener('change', syncDshPortField);
+        setForwardPort.addEventListener('change', function () {
+          syncForwardPortField();
+          if (setForwardPort.checked) {
+            sshForwardPort.focus();
+            sshForwardPort.select();
+          }
+        });
+        setToken.addEventListener('change', function () {
+          tokenFields.hidden = !setToken.checked;
+          if (tokenFields.hidden) {
+            epFormToken.type = 'password';
+            tokenVisibility.textContent = '显示';
+            clearToken.checked = false;
+            if (sshFields.hidden) syncUrlToken();
+          }
+        });
+        epFormUrl.addEventListener('input', function () {
+          if (!rowToken.hidden && sshFields.hidden) syncUrlToken();
+        });
+        epFormToken.addEventListener('input', function () {
+          tokenFromUrl = false;
+          if (epFormToken.value !== '') clearToken.checked = false;
+        });
         clearToken.addEventListener('change', function () {
           if (clearToken.checked && epFormToken.value !== '') {
             clearToken.checked = false; epFormErr.textContent = '清除凭据与新 Token 输入冲突，请只保留一个。'; epFormErr.hidden = false;
@@ -1923,17 +2565,7 @@
         });
         startupChoices.addEventListener('click', function (event) {
           var button = event.target && event.target.closest ? event.target.closest('[data-startup-page]') : null;
-          if (!button || button.disabled || startupSaving) return;
-          startupCandidate = button.getAttribute('data-startup-page'); applyStartup(startupState, lastInfo && lastInfo.platform);
-        });
-        startupSave.addEventListener('click', function () {
-          if (startupSaving) return;
-          startupSaving = true; startupFeedback = ''; startupStatus.textContent = '正在保存…'; applyStartup(startupState, lastInfo && lastInfo.platform);
-          Promise.resolve(api.setStartupPage(startupCandidate)).then(function (result) {
-            startupSaving = false;
-            startupFeedback = result && result.ok ? '已保存，下次启动时生效。' : (result && result.error) || '保存失败，请重试。';
-            applyStartup(startupState, lastInfo && lastInfo.platform);
-          }).catch(function () { startupSaving = false; startupFeedback = '保存失败，请重试。'; applyStartup(startupState, lastInfo && lastInfo.platform); });
+          if (button && !button.disabled) saveStartupSelection(button.getAttribute('data-startup-page'));
         });
         startupPromptLocal.addEventListener('click', function () { chooseStartupPrompt('local'); });
         startupPromptWsl.addEventListener('click', function () { chooseStartupPrompt('wsl'); });
@@ -1945,128 +2577,36 @@
             api.setTheme(c.getAttribute('data-theme'));
           });
         });
-        // Endpoint tab bar: select an endpoint, or the 添加 tab (form view).
-        if (epTabs) {
-          epTabs.addEventListener('click', function (ev) {
-            var t = ev.target && ev.target.closest ? ev.target.closest('button') : null;
-            if (!t) return;
-            if (t.id === 'epAddBtn') {
-              if (selectedTab !== '__add__') {
-                editingId = null;
-                selectedTab = '__add__';
-                fillFormForAdd();
-                renderEndpoints();
-                renderFormMode();
-                applyEndpointDetail();
-              }
-              epFormName.focus();
-              return;
-            }
-            var id = t.getAttribute('data-ep');
-            if (id) {
-              editingId = null; // switching tabs drops an in-flight edit
-              selectedTab = id;
-              renderEndpoints();
-              renderFormMode();
-              applyEndpointDetail();
-              api.selectEndpoint(id); // sync main (authoritative, idempotent)
-            }
+        epTabs.addEventListener('click', function (ev) {
+          var tab = ev.target.closest('[data-ep]');
+          if (!tab) return;
+          serviceError = null;
+          selectedTab = tab.getAttribute('data-ep');
+          renderEndpoints();
+          applyEndpointDetail();
+          api.selectEndpoint(selectedTab);
+        });
+        $('epAddBtn').addEventListener('click', function () { openEndpointDialog(null); });
+        btnEditEp.addEventListener('click', function () {
+          var ep = activeEpObj();
+          if (ep?.kind === 'custom') openEndpointDialog(ep);
+          else if (ep) openSystemEditor(ep);
+        });
+        document.querySelectorAll('.system-editor').forEach(function (dialog) {
+          dialog.querySelectorAll('button[type="button"]').forEach(function (button) {
+            button.addEventListener('click', function () { dialog.close(); });
           });
-        }
-        if (epFormSubmit) {
-          epFormSubmit.addEventListener('click', function () {
-            var name = epFormName.value.trim();
-            epFormErr.hidden = true;
-            if (selectedTab === '__add__') {
-              if (!absorbUrlToken()) return;
-              var url = epFormUrl.value.trim();
-              Promise.resolve(api.addEndpoint(name, url, epFormToken.value))
-                .then(function (res) {
-                  if (res && res.ok) {
-                    // Main switches activeEndpoint to the new endpoint; the
-                    // next push brings us out of the 添加 tab automatically.
-                    pendingAdd = true;
-                    epFormName.value = '';
-                    epFormUrl.value = '';
-                    clearTokenForm();
-                  } else {
-                    epFormErr.textContent = (res && res.error) || '添加失败';
-                    epFormErr.hidden = false;
-                  }
-                })
-                .catch(function () {
-                  epFormErr.textContent = '添加失败（IPC 无响应）';
-                  epFormErr.hidden = false;
-                });
-              return;
-            }
-            // Edit mode
-            var ep = null;
-            for (var i = 0; i < eps.length; i++) if (eps[i].id === editingId) ep = eps[i];
-            if (!ep) return;
-            // Every endpoint can carry an address (custom: its URL;
-            // local/WSL: a manual override, empty = auto-derive).
-            var patch = {
-              name: name,
-              port: epFormPort.value.trim(),
-              dsh: epFormDsh.value.trim(),
-              url: epFormUrl.value.trim()
-            };
-            if (ep.kind === 'custom') {
-              if (!absorbUrlToken()) return;
-              patch.url = epFormUrl.value.trim();
-              if (clearToken.checked) patch.token = '';
-              else if (epFormToken.value !== '') patch.token = epFormToken.value;
-            }
-            Promise.resolve(api.editEndpoint(ep.id, patch))
-              .then(function (res) {
-                if (res && res.ok) {
-                  var savedEp = ep;
-                  clearTokenForm();
-                  editingId = null;
-                  selectedTab = savedEp.id;
-                  renderEndpoints();
-                  renderFormMode();
-                  applyEndpointDetail(); // the push carries the new values
-                  // Status check only (no connect, no view switch): the dot
-                  // reflects the new settings right away.
-                  api.probeEndpoint(savedEp.id);
-                } else {
-                  epFormErr.textContent = (res && res.error) || '保存失败';
-                  epFormErr.hidden = false;
-                }
-              })
-              .catch(function () {
-                epFormErr.textContent = '保存失败（IPC 无响应）';
-                epFormErr.hidden = false;
-              });
+          dialog.addEventListener('cancel', function (event) {
+            if (dialog.querySelector('fieldset').disabled) event.preventDefault();
           });
-        }
-        if (epFormCancel) {
-          epFormCancel.addEventListener('click', function () {
-            if (selectedTab === '__add__') {
-              // Back to the endpoint main currently has selected.
-              selectedTab = lastInfo && lastInfo.activeEndpoint ? lastInfo.activeEndpoint : 'local';
-              renderEndpoints();
-            } else {
-              editingId = null;
-            }
-            clearTokenForm();
-            renderFormMode();
-            applyEndpointDetail();
-          });
-        }
-        if (btnEditEp) {
-          btnEditEp.addEventListener('click', function () {
-            var ep = activeEpObj();
-            if (!ep) return;
-            editingId = ep.id;
-            fillFormForEdit(ep);
-            renderFormMode();
-            applyEndpointDetail();
-            epFormName.focus();
-          });
-        }
+        });
+        epForm.addEventListener('submit', submitEndpoint);
+        epFormCancel.addEventListener('click', closeEndpointDialog);
+        $('epFormClose').addEventListener('click', closeEndpointDialog);
+        epDialog.addEventListener('cancel', function (event) {
+          event.preventDefault();
+          if (!epFields.disabled) closeEndpointDialog();
+        });
         if (btnResetEp) {
           btnResetEp.addEventListener('click', function () {
             var ep = activeEpObj();
@@ -2074,22 +2614,27 @@
           });
         }
         btnOpenWeb.addEventListener('click', function () {
-          api.openWeb(activeEp);
+          var ep = activeEpObj();
+          if (ep) api.openWeb(ep.id);
         });
-        btnRestart.addEventListener('click', function () {
-          api.restartServer(activeEp);
+        btnService.addEventListener('click', function () {
+          var ep = activeEpObj();
+          if (ep) manageService(ep.serviceRunning ? 'stop' : 'start');
         });
+        btnRestart.addEventListener('click', function () { manageService('restart'); });
         btnOpenBrowser.addEventListener('click', function () {
           var ep = activeEpObj();
-          if (ep && ep.url) {
-            if (ep.kind === 'custom') {
-              Promise.resolve(api.openEndpointBrowser(ep.id)).then(function (result) {
-                if (result && result.ok) return;
-                connDesc.textContent = (result && result.error) || '无法在浏览器中打开该端点。';
-              }).catch(function () { connDesc.textContent = '无法在浏览器中打开该端点。'; });
-            }
-            else api.openExternal(ep.url);
-          }
+          if (!ep) return;
+          Promise.resolve(api.openEndpointBrowser(ep.id)).then(function (result) {
+            if (selectedTab !== ep.id || (result && result.ok)) return;
+            connDesc.textContent = (result && result.error) || '无法在浏览器中打开该连接。';
+          }).catch(function () {
+            if (selectedTab === ep.id) connDesc.textContent = '无法在浏览器中打开该连接。';
+          });
+        });
+        $('btnDisconnectSsh').addEventListener('click', function () {
+          var ep = activeEpObj();
+          if (ep && ep.ssh) api.disconnectSsh(ep.id);
         });
         btnRemoveEp.addEventListener('click', function () {
           var ep = activeEpObj();
@@ -2106,7 +2651,7 @@
         bindUpdateControls();
       }
 
-      showPane('appearance');
+      showPane('startup');
     })();
   </script>
 </body>

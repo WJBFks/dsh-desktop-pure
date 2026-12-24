@@ -7,11 +7,11 @@
 ## 行为说明
 
 - **生命周期**：`✕` / 「文件 → 最小化到托盘」= 隐藏到托盘（dsh 服务器继续运行；`✕` 默认先弹「窗口将隐藏到系统托盘」提示，可在「桌面端配置 → 关机」关闭该提示，提示框内也有「不再提示」复选框，仅点「最小化到托盘」时保存）；标题栏「关机」与托盘「退出」= 真正退出，弹出关机确认窗；清理进程按关机窗内勾选执行（默认全停路径保留：非关机入口的退出全停自己拉起的进程），Win: `taskkill /T /F`；POSIX: SIGTERM；所有退出路径都会销毁托盘图标。
-- **关机确认弹窗**：列出当前已开启的 DSH 进程，按「本端启动 / 外部启动 × 本地 / 远程」四象限标注（本地含 Windows 与 WSL，远程指自定义远程端点），每行带复选框，只有勾选且持有进程句柄（killable）的进程会被结束；远程端点只有 HTTP 关系、不持有进程，故仅展示不可勾选。弹窗内置默认折叠的「设置」面板，四个象限的默认勾选策略持久化到 `userData/shutdown-prefs.json`（改动即时保存）；「默认勾选本端启动的本地DSH进程」默认开启。
+- **关机确认弹窗**：列出当前已开启的 DSH 进程，按「本端启动 / 外部启动 × 本地 / 远程」四象限标注（本地含 Windows 与 WSL，远程指自定义远程端点），每行带复选框，只有勾选且持有进程句柄（killable）的进程会被结束；远程服务仅展示。关闭 SSH 隧道后，远端服务继续运行。弹窗内置默认折叠的「设置」面板，四个象限的默认勾选策略持久化到 `userData/shutdown-prefs.json`（改动即时保存）；「默认勾选本端启动的本地DSH进程」默认开启。
 - **壳设置唯一入口**：壳自身设置（关闭提示开关、四个关机默认勾选象限）集中在「桌面端配置」页的「关机」分区编辑，经白名单校验与状态快照回推，保存失败自动回弹；不弹窗、不新开设置窗口。
 - **不使用系统弹窗**：项目层面禁止 Electron 原生 `dialog`（main.js 已移除导入）；端口冲突、强制启动、停止/复用确认、关机与关闭提示等全部使用壳自绘确认卡片（menu.html 拉伸卡片 + `confirm-button` IPC，支持可选复选框，返回按钮下标）。自测守卫会在 main.js 重新出现任何 `dialog.show*` 调用或导入时失败。
-- **内置 DSH Desktop Pure 页（「桌面端配置」）**：标题栏「文件」左侧的「页面」按钮可下拉切换 **桌面端配置 / DSH Web**。DSH Desktop Pure 是壳自带的独立页面（启动 / 外观 / DSH Web / 关机 / 更新日志 / 关于六个分区，含全屏 / 卡片布局切换；DSH Web 分区为多端点 Tab：Windows 本机 / WSL 自动检测与拉起 `wsl → dsh web --host <WSL IP> --trusted-host <WSL IP>` / 自定义远程地址只读连接，持久化到 `userData/endpoints.json`），参考 DSH Web 设置页风格，支持浅色 / 深色，**完全独立于 dsh web**——服务未启动也不影响它。启动时先加载桌面壳页面，随后进行 DSH 检测、启动和认证；若 dsh web 无法就绪则回到该页的引导/错误状态，**不退出应用**。
-- **启动设置与首次环境选择**：启动设置可保存桌面端配置、Windows 或 WSL 作为下次启动默认页。Windows 检测到 WSL 且尚未保存偏好时，首次显示 Windows / WSL /「暂不选择」；选择环境会保存并立即打开，选择「暂不选择」本次进入 Windows 但不保存偏好，下次启动仍会询问。已保存偏好不重复询问；保存的 WSL 不可用时回到桌面端配置页并保留设置。
+- **桌面端配置**默认打开「启动」。即使 DSH Web 离线，仍可访问「外观」「关机」「更新日志」和「关于」。连接配置保存在 `userData/endpoints.json`，默认页面保存在 `userData/startup.json`。
+- **启动设置与首次环境选择**：「默认页面」列出桌面端配置、Windows、WSL 和每个已添加的链接或 SSH 连接。点击卡片后自动保存，下次启动时生效。改名不会改变默认选择。删除默认连接后，Pure 会恢复到桌面端配置。Windows 与 WSL 各有独立的编辑弹窗，分别设置本机启动命令和 Linux 可执行文件路径。每次进入「启动」时，Pure 只检测各个 DSH Web 连接是否可用。可在连接详情中启动、关闭或重启本机和 WSL 服务。远程连接仅支持访问，外部启动的服务须先核验进程身份，无法核验时请在原终端管理。「在Pure中打开」和「在浏览器中打开」都使用当前选中的连接，不会改变默认启动页。Windows 检测到 WSL 且尚未保存偏好时，首次显示 Windows / WSL /「暂不选择」；选择环境会保存并立即打开，选择「暂不选择」本次进入 Windows 但不保存偏好，下次启动仍会询问。已保存偏好不重复询问；保存的 WSL 不可用时回到桌面端配置页并保留设置。
 - **启动流程与进度**：桌面壳先完成加载，随后对 DSH 做真实检测、启动与认证，最后加载 DSH 网页。启动覆盖层按 `checking`、`starting`、`authenticating`、`loading` 阶段显示状态；这些阶段不是网页加载的真实百分比。网页以 `did-finish-load` 作为加载完成边界，超过 30 秒则进入错误引导并提供重试。
 - **桌面更新日志**：更新日志内容从 GitHub 仓库 `main` 分支的 `CHANGELOG.md` / `CHANGELOG.en.md` 读取，不由 `main.js` 手工硬编码。中文 / English 按钮用于切换语言，默认显示中文；读取失败时显示提示并提供重试。
 - **更新日志展示**：应用隐藏首个版本之前的介绍内容；最新版本默认展开，其余版本默认折叠。中英文日志使用共享格式解析器，可通过 `npm run check:changelog` 检查版本标题、条目续行、双语日期、语义版本倒序唯一性和日期合法性。格式规则见 [CHANGELOG_FORMAT](./CHANGELOG_FORMAT.md)。
@@ -32,14 +32,39 @@
 - **自测**：`npm run selftest` 验证端口策略辅助函数（空闲/占用探测、占用进程 PID + 名称识别；使用 3987 测试端口，不碰 3080）。
 - **测试桩（开发用，不随包发布）**：`tools/fake-dsh.js` / `fake-dsh.cmd` 模拟 `dsh web`（解析 `web --no-open --port N`、打印与真实 dsh 一致的 URL 行、伺服一个「测试桩」页面），`tools/dummy-server.js` 模拟端口占用假服务。配合 `npm start -- --port=3987 --dsh=tools\fake-dsh.cmd` 可在不触碰真实 dsh 数据的情况下验证拉起 / 冲突全流程。
 
+## 远程连接
+
+在「启动」的 DSH Web 连接区点击「添加」，也可编辑现有远程连接。
+
+### 选择连接方式
+
+有 DSH Web 地址时，选择「链接模式」并粘贴链接。如果链接中带有 Token，地址栏保留完整链接，勾选「设置Token」即可查看自动填入的值。
+
+通过 SSH 连接时，请先在远端启动 DSH Web。Pure 会在连接时通过 SSH 运行只读脚本，检测远端 DSH 的安装情况、Web 服务运行状态和监听端口。检测结果显示在「启动」页。
+
+### 应该修改哪个端口？
+
+| 设置项 | 默认行为 | 适用场景 |
+| --- | --- | --- |
+| SSH 端口 | 使用系统 OpenSSH 配置 | SSH 服务使用其他端口 |
+| 设置DSH端口 | 自动检测远端监听端口，未发现时尝试 `3080` | 远端运行多个实例，或限制检测脚本执行 |
+| 设置本地转发端口 | 从 `51230` 起分配可用端口，每条连接单独保存 | 固定端口被占用，或希望指定本机访问地址 |
+
+例如，远端 DSH 监听 `39666`，Pure 分配的本地端口为 `51230`，本机就通过 `http://127.0.0.1:51230/` 访问。要更改本地端口，打开「编辑」，勾选「设置本地转发端口」，填写 1 到 65535 之间的可用端口。取消勾选并保存即可恢复自动分配。保存后请重新连接。更改本地访问地址后，DSH 可能要求重新登录。
+
+### 登录与排错
+
+- Windows 会从 `%USERPROFILE%\.ssh\config` 和 `%ProgramData%\ssh\ssh_config` 列出直接声明的 Host 别名。选择别名后会填入名称、主机地址、用户名和 SSH 端口，并保留别名以应用密钥和跳板机配置。其中任一项与配置不一致时，下拉框会回到「选择主机」，保存时使用表单里的实际连接信息。通过 Include 引入的别名可以手动输入。请先在终端验证主机密钥。若 OpenSSH 要求输入密码，Pure 会弹窗询问。检测和建隧道时，同一账号的登录密码仅在本次连接过程中复用，不写入配置。取消输入会中止连接。
+- 点击「在Pure中打开」或「在浏览器中打开」时建立隧道。未填写 Token 时可直接进入新版 DSH Web 的登录页。远端仅返回文字认证提示或拒绝已保存的 Token 时，Pure 在当前连接页提供 Token 输入框与「重新连接」按钮，验证成功后加密保存。进入设置不会主动登录 SSH。浏览器访问期间需保持 Pure 运行。「断开隧道」、保存编辑、删除连接或退出 Pure 会关闭隧道，远端 DSH 服务继续运行。
+
 ## 从源码运行（开发者 / macOS·Linux 用户）
 
-**前置条件**：Node.js ≥ 18。
+开发 Pure 需要 Node.js ≥ 22.12.0。运行当前 DSH 还需要满足其独立的版本要求，建议使用 Node.js 26 LTS（≥ 26.13.1）。
 
 ```bash
 git clone https://github.com/WJBFks/dsh-desktop-pure.git
 cd dsh-desktop-pure
-npm install          # 首次安装 Electron（下载二进制较慢，属正常）
+npm ci               # 按锁文件安装依赖。首次运行 Electron 时可能下载二进制
 npm start            # 启动壳
 npm run dev          # 同上 + 转发 dsh web 日志到终端（--verbose）
 npm run selftest     # 端口策略自测（用 3987 测试端口，不碰 3080）
@@ -49,12 +74,28 @@ npm run selftest     # 端口策略自测（用 3987 测试端口，不碰 3080�
 > PowerShell：`$env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"`
 > CMD：`set ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`
 
-**命令行配置**
+### 兼容性测试
+
+运行 `npm test` 检查端口、旧版纯文本 401、新版 HTML 登录页、认证跳转、Windows 和 WSL 引导及桌面交互。运行 `npm run check:changelog` 核对中英文更新日志。
+
+`npm run test:compat` 需要图形桌面和已全局安装的 `@deepseek-ai/dsh`。测试在临时目录设置独立的 `DSH_HOME`，启动随机端口，验证有效及失效 Token，随后用隐藏的 Electron 窗口加载安装引导和真实 WebUI。测试结束后关闭测试进程并清理临时目录。测试不调用模型，不验证插件或实际 WSL 安装。
+
+也可以把多个已安装的 DSH 包目录作为参数。以下命令不改动全局 DSH。在更新版本时，请先核对 npm 的 `latest`、`next`、`alpha` 标签和 Node.js 要求。
+
+```bash
+npm view @deepseek-ai/dsh dist-tags engines
+npm install --prefix .npm-cache/rc @deepseek-ai/dsh@0.3.0-rc.4
+npm install --prefix .npm-cache/next @deepseek-ai/dsh@0.3.0-rc.5
+npm install --prefix .npm-cache/alpha @deepseek-ai/dsh@0.4.0-alpha.1
+npm run test:compat -- .npm-cache/rc/node_modules/@deepseek-ai/dsh .npm-cache/next/node_modules/@deepseek-ai/dsh .npm-cache/alpha/node_modules/@deepseek-ai/dsh
+```
+
+### 命令行配置
 
 | 参数 | 环境变量 | 说明 | 默认 |
 | --- | --- | --- | --- |
 | `--port=<n>` | `DSH_DESKTOP_PORT` | `dsh web` 监听端口（`0` = 系统分配） | `3080` |
-| `--url=<url>` | `DSH_DESKTOP_URL` | 直接加载该地址，不 spawn、不探测 | 无 |
+| `--url=<url>` | `DSH_DESKTOP_URL` | 将该地址加入连接列表 | 无 |
 | `--dsh=<path>` | `DSH_DESKTOP_DSH` | `dsh` 可执行文件的完整路径 | `dsh`（走 PATH） |
 | `--verbose` | `DSH_DESKTOP_VERBOSE=1` | 转发 dsh 日志到终端（token 脱敏） | 关 |
 
@@ -74,7 +115,7 @@ npm update -g @deepseek-ai/dsh
 ## 安全说明
 
 - 渲染进程保持 `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false`，与普通浏览器标签同级；
-- 窗口内仅允许 loopback http(s) 导航与弹窗，远程链接一律 `shell.openExternal` 交系统浏览器，禁用一切 `<webview>`；
+- 窗口内允许访问 HTTP(S) 回环地址和已注册的连接主机，其他外部链接交给系统浏览器打开。
 - Harness 的 `/api` 仍由 `dsh web` 服务端的 browser-trust 栅栏（Host / Sec-Fetch-Site / Origin 校验）把关；
 - 请勿为「加功能」放宽上述渲染进程设置——那会重新打开本地 RCE 攻击面，也违背本项目的套壳定位。
 
@@ -86,9 +127,12 @@ dsh-desktop-pure/
 ├── port-probe.js        # 纯 Node 端口探测 + 占用进程识别（无 Electron 依赖，可独立自测）
 ├── titlebar.html        # 壳自有：单行标题栏（DSH 图标切换菜单 + 状态点 + 菜单按钮 + 浏览器打开 + 窗口控制 + 拖拽区）
 ├── menu.html            # 壳自有：下拉菜单（固定位置弹出、hover 切换、主题感知）
-├── loading.html         # 壳自有：加载页（重启期间显示，主题感知）
+├── router.html          # 连接状态与启动引导
+├── ssh-tunnel.js        # OpenSSH 配置、远端检测与端口转发
+├── ssh-auth.js          # SSH 密码弹窗通信
 ├── pure.html            # 壳自有：内置 DSH Desktop Pure 页（独立于 dsh web，主题感知，参考 DSH 设置页）
-├── preload.js           # Harness + Pure 页共用 preload：window.dshShell / window.dshPure + 被动点击通知
+├── preload.js           # DSH Web 和引导页通信
+├── purepreload.js       # 桌面端配置页通信
 ├── titlepreload.js      # 标题栏 preload：状态/最大化订阅 + 菜单/窗口控制 IPC
 ├── menupreload.js       # 菜单 preload：菜单数据订阅 + 动作回传
 ├── build/               # 图标：icon-256.png / icon.ico（深色）、icon-white-*（备用）
@@ -109,11 +153,12 @@ dsh-desktop-pure/
 
 ## 打包发布（Windows）
 
-建议用 `electron-builder`：
+Windows x64 构建使用 .NET Framework 自带的 C# 编译器生成 `pure-askpass.exe`，供 OpenSSH 请求密码时使用。`dist` 下的安装包包含该助手，DSH 仍需独立安装。
 
 ```bash
-npm i -D electron-builder
-npx electron-builder --win nsis     # Windows 安装包（当前发布目标）
+npm ci
+npm test
+npm run check:changelog
+npm run test:compat
+npx electron-builder --win nsis --x64 --publish never
 ```
-
-**打包时不要把 `@deepseek-ai/dsh` 打进应用**——它是外部运行时依赖，保持「dsh 升级 ≠ 重新打包」这一核心性质。

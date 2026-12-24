@@ -91,7 +91,13 @@ async function failureAndCompatibility() {
   assert.equal(legacy.distroLabel, null);
   assert.match(legacy.error, /无法启动或响应/);
 
-  const steps = load(['wslStep']);
+  const steps = load(['wslStep'], require('../dsh-node.js'));
+  const wsl = { installed: true, node: 'v22.23.2', npm: '10.9.8', dshBin: '/bin/dsh', dshVersion: '0.3.0-rc.4' };
+  assert.equal(steps.wslStep({ wsl }), 'install-node');
+  wsl.node = 'v26.13.1';
+  assert.equal(steps.wslStep({ wsl }), 'connect');
+  wsl.dshBin = null;
+  assert.equal(steps.wslStep({ wsl }), 'install-dsh');
   assert.equal(steps.wslStep({ wsl: { installed: true, node: '', error: 'bash unavailable' } }), 'install-wsl');
 }
 
@@ -109,7 +115,7 @@ async function main() {
   assert.match(router, /return wslLive\.wslError \|\| !wslLive\.wslInstalled/);
   assert.match(router, /if \(wslLive\.wslError\) \{\s*doSetStep\('install-wsl'\)/);
   assert.match(router, /nodeOk \|\| wslLive\.wslError \? ' disabled'/);
-  assert.match(router, /wslLive\.dshPath \|\| wslLive\.wslError \? ' disabled'/);
+  assert.match(router, /wslLive\.dshPath \|\| wslLive\.wslError \|\| !wslNodeReady\(\) \? ' disabled'/);
   assert.match(router, /distroLabel \|\| wslLive\.distro/);
   console.log('WSL selftest passed');
 }

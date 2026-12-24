@@ -58,14 +58,17 @@ contextBridge.exposeInMainWorld('dshShell', {
     ipcRenderer.on('router:startup-progress', listener);
     return () => ipcRenderer.removeListener('router:startup-progress', listener);
   },
+  remoteConnectAuth(token) {
+    return ipcRenderer.invoke('router:remote-connect-auth', String(token));
+  },
   routerRetry() {
     ipcRenderer.send('router:retry');
   },
   windowsRecheck() {
     ipcRenderer.send('router:windows-recheck');
   },
-  windowsRetry() {
-    ipcRenderer.send('router:windows-retry');
+  windowsRetry(action) {
+    ipcRenderer.send('router:windows-retry', action === 'autostart');
   },
   windowsInstallNode() {
     ipcRenderer.send('router:windows-install-node');

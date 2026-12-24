@@ -47,7 +47,7 @@ assert.equal(crypto.decryptCustomToken(crypto.encryptCustomToken('secret')), 'se
 // replace/clear it so no credential is sent to a different server.
 const ep = { id: 'one', kind: 'custom', name: 'One', url: 'https://a.test/path', token: 'old', encryptedToken: null, tokenError: false };
 const state = { endpoints: [ep], displayEndpoint: null, views: {} };
-const edits = load(['normalizeEndpointUrl', 'validCustomToken', 'parseCustomEndpoint', 'sameEndpointOrigin', 'editCustomEndpoint'], {
+const edits = load(['normalizeEndpointUrl', 'validCustomToken', 'parseCustomEndpoint', 'sameEndpointOrigin', 'sameCustomTarget', 'editCustomEndpoint'], {
   URL, appState: state, customTokenStorageAvailable: () => true,
   persistEndpoints: () => true, pushPureInfo: () => {}, enterPureView: () => {}
 });
@@ -85,8 +85,8 @@ assert.match(source, /status: Object\.assign\({}, currentStatus, \{ url: stripTo
 assert.match(source, /next\._pendingConnect = null/);
 assert.match(source, /loadURL\('about:blank'\)/);
 assert.match(source, /tokenError[\s\S]{0,120}无法读取/);
-assert.match(source, /ipcMain\.handle\('pure:add-endpoint', \(event[\s\S]{0,140}isPureSender/);
-assert.match(source, /ipcMain\.handle\('pure:edit-endpoint', \(event[\s\S]{0,120}isPureSender/);
+assert.match(source, /ipcMain\.handle\('pure:add-endpoint', async \(event[\s\S]{0,140}isPureSender/);
+assert.match(source, /ipcMain\.handle\('pure:edit-endpoint', async \(event[\s\S]{0,120}isPureSender/);
 assert.match(source, /ipcMain\.handle\('pure:open-endpoint-browser'/);
 
 async function staleProbeCannotNavigate() {
@@ -112,7 +112,7 @@ async function staleProbeCannotNavigate() {
   const ctx = load([
     'normalizeEndpointUrl', 'validCustomToken', 'parseCustomEndpoint',
     'sameEndpointOrigin', 'customRuntimeUrl', 'stripTokenUrl',
-    'editCustomEndpoint', 'isCurrentEndpointAttempt', 'connectEndpointAttempt'
+    'sameCustomTarget', 'editCustomEndpoint', 'isCurrentEndpointAttempt', 'connectEndpointAttempt', 'recordEndpointConnection'
   ], {
     URL,
     appState: state,
@@ -143,7 +143,44 @@ async function staleProbeCannotNavigate() {
   assert.ok(navigations.some((url) => String(url).includes('token=new')), 'replacement can start a new authenticated connection');
 }
 
-staleProbeCannotNavigate().then(() => {
+async function inlineRemoteLogin() {
+  const ep = { id: 'remote', kind: 'custom', url: 'http://127.0.0.1:41001/', token: 'old', _connectSequence: 5 };
+  const frame = {};
+  const event = { senderFrame: frame, sender: {
+    getURL: () => 'file:///router.html?ep=remote&status=remote-auth',
+    mainFrame: frame, isDestroyed: () => false
+  } };
+  const calls = [];
+  const ctx = load(['connectRemoteAuth', 'isCurrentEndpointAttempt', 'validCustomToken'], {
+    appState: { currentPage: ep.id },
+    isRouterSender: e => e === event,
+    getEndpoint: id => id === ep.id ? ep : null,
+    persistEndpoints: () => { calls.push('save'); return true; },
+    connectEndpoint: id => calls.push(id),
+    probeSpawnedTokenUrl: async url => {
+      const parsed = new URL(url);
+      assert.equal(parsed.origin + '/', ep.url);
+      return parsed.searchParams.get('token') === 'valid' ? 'harness' : 'auth_required';
+    }
+  });
+  assert.equal((await ctx.connectRemoteAuth({}, 'valid')).ok, false);
+  assert.equal((await ctx.connectRemoteAuth(event, 'wrong')).ok, false);
+  assert.equal(ep.token, 'old');
+  assert.deepEqual(calls, []);
+  const stale = ctx.connectRemoteAuth(event, 'valid');
+  ep._connectSequence++;
+  assert.equal((await stale).ok, false);
+  assert.equal(ep.token, 'old');
+  ctx.persistEndpoints = () => false;
+  assert.equal((await ctx.connectRemoteAuth(event, 'valid')).ok, false);
+  assert.equal(ep.token, 'old');
+  ctx.persistEndpoints = () => { calls.push('save'); return true; };
+  assert.equal((await ctx.connectRemoteAuth(event, 'valid')).ok, true);
+  assert.equal(ep.token, 'valid');
+  assert.deepEqual(calls, ['save', 'remote']);
+}
+
+Promise.all([staleProbeCannotNavigate(), inlineRemoteLogin()]).then(() => {
   console.log('selftest-remote-token: parse, encryption, origin boundary, stale probe and redaction passed');
 }, (error) => {
   console.error(error);

@@ -1,11 +1,13 @@
 {
   "name": "dsh-desktop-pure",
   "productName": "DSH Desktop Pure",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Zero-intrusion pure WebUI desktop shell for DeepSeek Harness (dsh web): read-only, Electron-encapsulated, never modifies DSH source code, resources or config.",
   "main": "main.js",
   "private": true,
   "scripts": {
+    "test": "node tools/run-selftests.js",
+    "test:compat": "node tools/selftest-dsh-live.js",
     "start": "electron .",
     "dev": "electron . --verbose",
     "selftest": "node tools/selftest-port.js",
@@ -30,15 +32,16 @@
   "author": "WJBFks",
   "license": "MIT",
   "engines": {
-    "node": ">=18"
+    "node": ">=22.12.0"
   },
   "devDependencies": {
-    "electron": "^31.0.0",
+    "electron": "45.8.2",
     "electron-builder": "^26.15.3",
     "sharp": "^0.35.4"
   },
   "build": {
     "appId": "com.deepseek-ai.dsh-desktop-pure",
+    "beforePack": "./tools/build-askpass.js",
     "productName": "DSH Desktop Pure",
     "directories": {
       "output": "dist",
@@ -46,6 +49,15 @@
     },
     "files": [
       "main.js",
+      "dsh-node.js",
+      "dsh-runtime.js",
+      "ssh-tunnel.js",
+      "ssh-auth.js",
+      "ssh-password.html",
+      "ssh-password-preload.js",
+      "ssh-askpass.sh",
+      "ssh-dsh-status.sh",
+      "ssh-dsh-status.ps1",
       "build/icon.ico",
       "build/icon-256.png",
       "changelog.js",
@@ -63,6 +75,7 @@
     ],
     "asar": true,
     "win": {
+      "extraResources": [{ "from": "out/pure-askpass.exe", "to": "pure-askpass.exe" }],
       "target": "nsis",
       "icon": "build/icon.ico"
     },

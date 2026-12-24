@@ -8,6 +8,28 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow
 
 ---
 
+## [0.6.0] — 2026-12-24
+
+### Added
+
+- **Remote connections** support direct links and SSH tunnels. Windows can fill in connection details from OpenSSH profiles. Pure prompts for an SSH password when required.
+- **SSH port forwarding** detects the remote DSH Web port and reports the result on Startup. Each connection keeps a local port assigned from 51230 upwards. You can also set the local port manually.
+- **Service controls** on Startup let you start, stop or restart supported Windows and WSL services. Each environment has its own editor.
+- Run the regression suites with `npm test`. Use `npm run test:compat` to check authentication and Electron rendering against real DSH installations with temporary profiles.
+
+### Changed
+
+- **Startup** combines the default page and DSH Web connections. Select any saved link or SSH connection to open on the next launch. Settings checks connection status without starting services.
+- **Sign-in and retry** support the DSH login page and inline token entry on the connection page. Pasting a link fills in its token while preserving the full URL in the editor.
+- Upgraded Electron to 45.8.2. Windows and WSL setup now check the Node.js requirements for current DSH. WSL startup failures no longer trigger automatic DSH installation or Node.js upgrades.
+
+### Fixed
+
+- Recognize the DSH 0.3 HTML login page to avoid false port conflicts. Health checks reuse short-lived login cookies and accept relative redirects within a reverse proxy prefix.
+- Fixed Windows startup when the DSH command path contains spaces.
+
+---
+
 ## [0.5.0] — 2026-10-14
 
 ### Added

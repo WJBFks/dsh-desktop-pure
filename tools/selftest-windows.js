@@ -11,7 +11,7 @@ const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const { once } = require('node:events');
 
-const source = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+const source = ['main.js', 'dsh-runtime.js'].map(file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')).join('\n');
 const routerSource = fs.readFileSync(path.join(__dirname, '..', 'router.html'), 'utf8');
 
 function extractFunction(name) {
@@ -56,10 +56,12 @@ function extractIpcRegistration(channel) {
   throw new Error('unterminated IPC handler ' + channel);
 }
 
-const decision = load(['windowsStep', 'validWindowsVersion']);
+const decision = load(['windowsStep', 'validWindowsVersion'], require('../dsh-node.js'));
+assert.equal(decision.windowsStep({ windows: { node: 'v24.14.0', npm: '11.9.0' } }), 'install-node');
+assert.equal(decision.windowsStep({ _windowsAuthRequired: true, windows: {} }), 'connect');
 assert.equal(decision.windowsStep({ windows: { node: 'v22.1.0', npm: '' } }), 'install-node');
-assert.equal(decision.windowsStep({ windows: { node: 'v22.1.0', npm: '10.8.0', dshPath: '' } }), 'install-dsh');
-assert.equal(decision.windowsStep({ windows: { node: 'v22.1.0', npm: '10.8.0', dshPath: 'C:\\npm bin\\dsh.cmd' } }), 'connect');
+assert.equal(decision.windowsStep({ windows: { node: 'v24.22.3', npm: '10.8.0', dshPath: '' } }), 'install-dsh');
+assert.equal(decision.windowsStep({ windows: { node: 'v22.1.0', npm: '10.8.0', dshVersion: '0.2.1-rc.2', dshPath: 'C:\\npm bin\\dsh.cmd' } }), 'connect');
 assert.equal(decision.validWindowsVersion('npm ERR! failed'), false);
 assert.equal(decision.validWindowsVersion('v22.1.0'), true);
 
@@ -160,9 +162,9 @@ versions.windowsVersion('C:\\Program Files\\dsh.cmd').then((value) => {
   assert.equal(output.join('').includes(token), false);
   assert.match(output.join(''), /token=REDACTED/);
 
-  // WSL recovery logs a saved raw tail, so it must use the same redactor.
+  // Do not keep a second copy of raw output containing login credentials.
   assert.equal(outputContext.redactTokenUrls(`dsh web: ${expectedUrl}`).includes(token), false);
-  assert.match(source, /initial dsh web output tail:[\s\S]{0,120}redactTokenUrls\(output\)\.slice\(-4000\)/);
+  assert.equal(outputSource.tail, undefined);
 
   // A never-terminated verbose line is bounded and never emits a split token.
   const longOutput = [];
@@ -221,7 +223,7 @@ versions.windowsVersion('C:\\Program Files\\dsh.cmd').then((value) => {
   };
   const endpoint = { id: 'local', kind: 'local', name: 'Windows', port: 3080,
     url: null, urlOverride: null, childAlive: false, status: 'starting', wasOnline: false, detail: '' };
-  const connectEndpoint = load(['connectEndpoint', 'connectEndpointAttempt', 'redactTokenUrls'], {
+  const connectEndpoint = load(['connectEndpoint', 'connectEndpointAttempt', 'recordEndpointConnection', 'redactTokenUrls'], {
     URL,
     process: { platform: 'win32' },
     console: { log: (...args) => connectLogs.push(args.join(' ')), error: () => {} },
@@ -286,6 +288,44 @@ versions.windowsVersion('C:\\Program Files\\dsh.cmd').then((value) => {
   await assert.rejects(windowsResolver.resolveServerFor(resolverCfg, resolverEndpoint), /凭据已保留/);
   restoreResult = { unavailable: true, retained: false, reason: 'DSH 已明确拒绝保存的认证' };
   await assert.rejects(windowsResolver.resolveServerFor(resolverCfg, resolverEndpoint), /凭据已清理/);
+
+  // Exercise the Windows guide through the real IPC/connection/resolver chain.
+  assert.match(routerSource, /data-action="autostart".*自动启动（推荐）.*data-action="retry".*我已启动，重新检测/);
+  let click;
+  let free = true;
+  let spawns = 0;
+  let recoveries = 0;
+  Object.assign(connectEndpoint, {
+    ipcMain: { on: (_, fn) => { click = fn; } },
+    windowsStartInFlight: false, isLocalRouterSender: () => true,
+    isWindowsBusy: () => connectEndpoint.windowsStartInFlight,
+    endpointPortIsFree: async target => { assert.equal(target.port, 3080); return free; },
+    tryRestoreWindowsDsh: async () => { recoveries++; return { unavailable: true, retained: true }; },
+    restartUnverifiedWindowsDsh: async () => null,
+    spawnOnPort: async (_, port) => { spawns++; return { url: 'http://127.0.0.1:' + port, child: null }; }
+  });
+  vm.runInContext(extractFunction('resolveServerFor') + '\n' + extractIpcRegistration('router:windows-retry'), connectEndpoint);
+  Object.assign(endpoint, { url: null, authUrl: null, status: 'error' });
+  connectState.url = null;
+  click({}, false); // Ordinary retry retains the previous recovery policy.
+  await endpoint._pendingConnect;
+  await Promise.resolve();
+  assert.equal(recoveries, 1);
+  assert.equal(spawns, 0);
+  free = false;
+  click({}, true);
+  await endpoint._pendingConnect;
+  await Promise.resolve();
+  assert.equal(recoveries, 2);
+  assert.equal(spawns, 0, 'never bypass recovery on an occupied or uncertain port');
+  free = true;
+  click({}, true);
+  click({}, true);
+  await endpoint._pendingConnect;
+  assert.equal(recoveries, 2, 'auto-start on a free port skips the stale record');
+  assert.equal(spawns, 1);
+  assert.equal(endpoint.status, 'online');
+  assert.equal(endpoint.url, 'http://127.0.0.1:3080');
 
   let retryHandler;
   let retryDetections = 0;

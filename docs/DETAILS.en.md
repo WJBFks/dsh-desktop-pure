@@ -7,11 +7,11 @@
 ## Behavior
 
 - **Lifecycle**: `✕` / "File → Minimize to tray" hides the window into the tray (the dsh server keeps running; by default `✕` first shows a "the window hides into the system tray" notice, suppressible via the "don't show again" checkbox or the Desktop Settings → Shutdown section). The title-bar shutdown button and the tray "Quit" truly exit through the shutdown confirmation dialog; process cleanup follows the checkboxes in that dialog (exit paths not opened from it still stop every `dsh web` process tree **the shell itself spawned** — Win: `taskkill /T /F`; POSIX: SIGTERM), and every exit path destroys the tray icon.
-- **Shutdown confirmation dialog**: lists running DSH processes labeled by quadrant (shell-started / externally-started × local / remote; local covers Windows and WSL, remote means custom remote endpoints), each row with a checkbox; only checked rows whose process handle the shell holds are terminated. Remote endpoints only have an HTTP relationship, so they are listed but not checkable. The dialog embeds a collapsed settings panel persisting the four per-quadrant default-check preferences to `userData/shutdown-prefs.json` (saved live); "default-check shell-started local DSH processes" is on by default.
+- **Shutdown confirmation dialog**: lists running DSH processes labeled by quadrant (shell-started / externally-started × local / remote; local covers Windows and WSL, remote means custom remote endpoints), each row with a checkbox; only checked rows whose process handle the shell holds are terminated. Remote services are listed for reference. Closing an SSH tunnel leaves the remote service running. The dialog embeds a collapsed settings panel persisting the four per-quadrant default-check preferences to `userData/shutdown-prefs.json` (saved live); "default-check shell-started local DSH processes" is on by default.
 - **Single shell-settings entry**: shell settings (close notice toggle, the four default-check quadrants) are edited only in the Desktop Settings → Shutdown section, validated against a whitelisted key set with snapshot push-back (a failed save reverts automatically); no extra dialog or settings window.
 - **No system dialogs**: the project forbids Electron's native `dialog` (the import is removed from main.js); port conflicts, force-start, stop/reuse confirmations, shutdown and close prompts all use the shell-drawn confirm card (stretched menu.html card + a `confirm-button` IPC channel with an optional checkbox, resolving to the clicked button index). A self-test guard fails if any `dialog.show*` call or import reappears in main.js.
-- **Built-in DSH Desktop Pure page ("桌面端配置")**: the "页面" button left of `File` in the title bar opens a dropdown to switch **桌面端配置 / DSH Web**. The Pure page is a shell-owned, standalone page (six sections: Startup / Appearance / DSH Web / Shutdown / Changelog / About, plus a full-window / card layout toggle; the DSH Web section is a multi-endpoint tab bar: Windows local / WSL auto-detection & spawn via `wsl → dsh web --host <WSL IP> --trusted-host <WSL IP>` / view-only custom remote addresses, persisted in `userData/endpoints.json`) that mirrors the DSH Web settings-page style, supports light / dark, and is **fully independent of dsh web** — a downed server does not affect it. The shell page loads first, then performs DSH detection, startup, and authentication; if dsh web cannot be brought up it returns to the guide/error state and **does not exit**.
-- **Startup settings and first-run environment choice**: startup settings can save Desktop Settings, Windows, or WSL as the default page for the next launch. On Windows, when WSL is detected and no preference is saved, the first launch offers Windows, WSL, or “Not now”; choosing an environment saves it and opens it immediately, while “Not now” opens Windows for this run without saving and asks again next time. A saved preference is not prompted again; if saved WSL is unavailable, the app returns to Desktop Settings while retaining the preference.
+- **Desktop Settings** opens on Startup and stays available when DSH Web is offline. Appearance, Shutdown, Changelog and About are separate sections. Pure stores connections in `userData/endpoints.json` and the default page in `userData/startup.json`.
+- **Startup settings and first-run environment choice**: Choose Desktop Settings, Windows, WSL or any saved link or SSH connection as the default page. Pure saves the choice immediately for the next launch. Renaming the connection preserves the selection. Deleting the default connection restores Desktop Settings. Windows and WSL have separate editors for the local command and Linux executable path. Opening Startup checks all DSH Web connections without launching services. You can start, stop or restart local and WSL services in the connection panel. Remote connections are view-only. Externally started services require process verification or management in the original terminal. Both open buttons use the selected connection and leave the startup preference unchanged. On Windows, when WSL is detected and no preference is saved, the first launch offers Windows, WSL, or “Not now”; choosing an environment saves it and opens it immediately, while “Not now” opens Windows for this run without saving and asks again next time. A saved preference is not prompted again; if saved WSL is unavailable, the app returns to Desktop Settings while retaining the preference.
 - **Startup flow and progress**: the shell loads first, then performs real DSH detection, startup, and authentication before loading the DSH web page. The startup overlay reports `checking`, `starting`, `authenticating`, and `loading`; these phases are not a real web-loading percentage. Web-page loading uses `did-finish-load` as its completion boundary; after 30 seconds it enters the error guide and offers retry.
 - **Desktop changelog**: changelog content is read from `CHANGELOG.md` / `CHANGELOG.en.md` on the GitHub repository's `main` branch, rather than being manually hard-coded in `main.js`. The Chinese / English buttons switch languages, with Chinese shown by default; a read failure shows a notice and offers retry.
 - **Changelog presentation**: the app hides introductory content before the first version; the newest version is expanded by default and the remaining versions are collapsed. The Chinese and English logs use a shared parser, checked by `npm run check:changelog` for version headings, continued entries, matching bilingual dates, semantic-version descending uniqueness, and valid dates. See [CHANGELOG_FORMAT](./CHANGELOG_FORMAT.md) for the format rules.
@@ -32,14 +32,37 @@
 - **Self-test**: `npm run selftest` verifies the port-policy helpers (free/busy probing, occupant PID + name discovery; uses test port 3987, never touches 3080).
 - **Test stubs (dev only, not shipped)**: `tools/fake-dsh.js` / `fake-dsh.cmd` emulate `dsh web` (parses `web --no-open --port N`, prints the same URL line as real dsh, serves a "test stub" page); `tools/dummy-server.js` emulates a port occupant. Combined with `npm start -- --port=3987 --dsh=tools\fake-dsh.cmd` you can verify the spawn/conflict flow without touching real dsh data.
 
+## Remote connections
+
+Use Add or Edit under Startup → DSH Web connections.
+
+### Connecting
+
+Paste a DSH Web URL in Link mode. The editor keeps the full URL and copies any token into the optional token field. To use SSH, start DSH Web on the remote machine, then select SSH mode in Pure. When you connect, Pure runs a read-only script to identify the DSH installation, Web process and listening ports. Startup displays the result.
+
+### Which port should I change?
+
+| Setting | Default | When to change it |
+| --- | --- | --- |
+| SSH port | OpenSSH configuration | Your SSH server uses a different port. |
+| DSH port | Detect the remote listener, then try `3080` if none is found | Multiple services are running or the diagnostic script is restricted. |
+| Local forwarding port | First available port from `51230`, saved per connection | Another process has claimed the port, or you need a specific loopback URL. |
+
+For example, if DSH listens on port `39666` remotely and Pure assigns port `51230`, the local address is `http://127.0.0.1:51230/`. In Edit, enable “设置本地转发端口” and enter an available port from 1 to 65535. Clear the checkbox and save to restore automatic assignment. Reconnect after saving. A different local URL may require a fresh DSH login.
+
+### Authentication and troubleshooting
+
+- Windows lists literal Host aliases from `%USERPROFILE%\.ssh\config` and `%ProgramData%\ssh\ssh_config`. Selecting an alias fills the name, host address, username and SSH port. Pure keeps the alias for key and jump host settings while all four fields match. If any field differs, the selector resets and Pure saves the connection details shown in the form. Enter aliases from included files manually. Verify the host key in a terminal first. When OpenSSH requests a password, Pure prompts you. It can reuse the same account password during discovery and tunnel setup for that connection only. The password is not saved. Cancelling the prompt stops the connection.
+- Opening the connection in Pure or a browser creates the tunnel. Without a saved token, Pure can open the DSH Web login page directly. If the server returns a text-only authentication challenge or rejects a saved token, the connection page in Pure offers a token field and a reconnect button. Pure encrypts and saves the replacement after verification. Visiting settings does not initiate SSH login. Keep Pure running for browser access. Disconnecting, saving edits, deleting the connection or quitting Pure closes the tunnel and leaves the remote service running.
+
 ## Running from source (developers / macOS·Linux users)
 
-**Prerequisites**: Node.js ≥ 18.
+Developing Pure requires Node.js ≥ 22.12.0. To also run current DSH versions, use Node.js 26 LTS (≥ 26.13.1).
 
 ```bash
 git clone https://github.com/WJBFks/dsh-desktop-pure.git
 cd dsh-desktop-pure
-npm install          # first-time Electron download (slow, normal)
+npm ci               # install locked dependencies. Electron may download on first use
 npm start            # launch the shell
 npm run dev          # same + forward dsh web logs to the terminal (--verbose)
 npm run selftest     # port-policy self-test (uses test port 3987, never 3080)
@@ -49,12 +72,28 @@ npm run selftest     # port-policy self-test (uses test port 3987, never 3080)
 > PowerShell: `$env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"`
 > CMD: `set ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`
 
-**Command-line configuration**
+### Compatibility tests
+
+Run `npm test` to check port detection, legacy text and current HTML login responses, authentication redirects, Windows and WSL setup, and desktop controls. Run `npm run check:changelog` to validate both changelogs.
+
+`npm run test:compat` needs a graphical session and a global installation of `@deepseek-ai/dsh`. It launches DSH with a temporary `DSH_HOME` and a dynamic port, tests valid and invalid tokens, then loads the setup guide and real WebUI in a hidden Electron window. It stops the test processes and removes temporary data on completion. Model calls, plugins and live WSL installation are outside this check.
+
+To test several versions without changing the global install, pass their package directories. Check the npm tags and Node.js requirements before updating the version list.
+
+```bash
+npm view @deepseek-ai/dsh dist-tags engines
+npm install --prefix .npm-cache/rc @deepseek-ai/dsh@0.3.0-rc.4
+npm install --prefix .npm-cache/next @deepseek-ai/dsh@0.3.0-rc.5
+npm install --prefix .npm-cache/alpha @deepseek-ai/dsh@0.4.0-alpha.1
+npm run test:compat -- .npm-cache/rc/node_modules/@deepseek-ai/dsh .npm-cache/next/node_modules/@deepseek-ai/dsh .npm-cache/alpha/node_modules/@deepseek-ai/dsh
+```
+
+### Command-line configuration
 
 | Flag | Env var | Description | Default |
 | --- | --- | --- | --- |
 | `--port=<n>` | `DSH_DESKTOP_PORT` | port for `dsh web` (0 = OS-assigned) | `3080` |
-| `--url=<url>` | `DSH_DESKTOP_URL` | load this URL directly (no spawn/probe) | none |
+| `--url=<url>` | `DSH_DESKTOP_URL` | register this URL as a connection | none |
 | `--dsh=<path>` | `DSH_DESKTOP_DSH` | full path to the `dsh` executable | `dsh` (PATH) |
 | `--verbose` | `DSH_DESKTOP_VERBOSE=1` | forward dsh logs to the terminal (tokens redacted) | off |
 
@@ -74,7 +113,7 @@ If a DSH release changes the page structure and port probing misjudges, the cons
 ## Security
 
 - The renderer keeps `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false` — the same posture as a normal browser tab;
-- Only loopback http(s) navigation/popups are allowed inside the window; remote links always go through `shell.openExternal` to the OS browser; all `<webview>` are disabled;
+- In-app navigation accepts HTTP(S) loopback addresses and registered endpoint hosts. Other external links open in the system browser.
 - The Harness `/api` remains gated by the `dsh web` server-side browser-trust fence (Host / Sec-Fetch-Site / Origin checks);
 - Do **not** loosen the renderer settings "to add a feature" — it would re-open the local RCE attack surface and betray the shell's purpose.
 
@@ -86,9 +125,12 @@ dsh-desktop-pure/
 ├── port-probe.js        # pure-Node port probing + occupant discovery (no Electron deps, self-testable)
 ├── titlebar.html        # shell-owned: one-row title bar (DSH icon switcher + status + menu buttons + open-in-browser + window controls + drag region)
 ├── menu.html            # shell-owned: dropdown menu (fixed position, hover-switch, theme-aware)
-├── loading.html         # shell-owned: loading page (shown during restart, theme-aware)
+├── router.html          # connection status and startup guides
+├── ssh-tunnel.js        # OpenSSH profiles, diagnostics and forwarding
+├── ssh-auth.js          # password prompt bridge
 ├── pure.html            # shell-owned: built-in DSH Desktop Pure page (independent of dsh web, theme-aware, mirrors DSH settings page)
-├── preload.js           # shared preload for Harness + Pure page: window.dshShell / window.dshPure + passive click notice
+├── preload.js           # DSH Web and router bridge
+├── purepreload.js       # Desktop Settings bridge
 ├── titlepreload.js      # title-bar preload: status/maximize subscriptions + menu/window-control IPC
 ├── menupreload.js       # menu preload: menu-data subscription + action callbacks
 ├── build/               # icons: icon-256.png / icon.ico (dark), icon-white-* (spare)
@@ -106,11 +148,12 @@ dsh-desktop-pure/
 
 ## Packaging (Windows)
 
-Recommended: `electron-builder`:
+The Windows x64 build uses the .NET Framework C# compiler to build `pure-askpass.exe` for OpenSSH password prompts. The installer in `dist` includes this helper. Install DSH separately.
 
 ```bash
-npm i -D electron-builder
-npx electron-builder --win nsis     # Windows installer (current release target)
+npm ci
+npm test
+npm run check:changelog
+npm run test:compat
+npx electron-builder --win nsis --x64 --publish never
 ```
-
-**Do NOT bundle `@deepseek-ai/dsh` into the app** — it is an external runtime dependency; bundling it would break the "dsh upgrade ≠ repackaging" invariant.

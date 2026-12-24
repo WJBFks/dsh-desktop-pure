@@ -1,11 +1,11 @@
 # DSH Desktop Pure
 
-**实测 DSH 版本**：`0.2.1-rc.2`
+**Windows 实测**　Pure 0.6.0 · Electron 45.8.2 · Node.js 26.15.1。已验证 DSH `0.3.0-rc.4`、`0.3.0-rc.5`、`0.4.0-alpha.1` 的启动、认证和 WebUI 加载。[复测方法](./docs/DETAILS.md#兼容性测试)
 
 > DeepSeek Harness（`dsh web`）的**零侵入纯 WebUI 桌面套壳**：用 Electron 把本地 Harness 网页应用装进原生桌面窗口，**不修改 DSH 源程序的任何代码、资源与配置**。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Electron](https://img.shields.io/badge/Electron-31-47848F.svg)](https://www.electronjs.org)
+[![Electron](https://img.shields.io/badge/Electron-45.8.2-47848F.svg)](https://www.electronjs.org)
 [![平台](https://img.shields.io/badge/平台-Windows%20已发布%20·%20macOS%2FLinux%20即将发布-orange.svg)](#跨平台)
 
 **语言 / Language**：🇨🇳 [中文](./README.md)（默认） · 🇬🇧 [English](./README.en.md)
@@ -17,7 +17,7 @@
 ## ✨ 亮点
 
 - **零侵入**：不修改 DSH 代码 / 资源 / 配置，只作为独立桌面外壳运行。
-- **多端点**：支持 Windows 本机、WSL、自定义远程地址，切换端点不丢失页面会话。
+- **多端点**支持 Windows、WSL、远程链接和 SSH 隧道。每个连接都可以设为默认启动页。
 - **关机弹窗**：标题栏「关机」按钮列出当前 DSH 进程（本端/外部 × 本地/远程）供勾选，确认后一并退出；桌面端设置集中在「桌面端配置」页。
 - **WSL 引导**：WSL / Node / DSH 未就绪时提供四步引导页，可自动安装并连接。
 - **Windows 启动失败引导**：Windows 本机连接失败时另外提供三步引导（Node/npm、DSH、启动连接）；安装只在用户点击后执行。
@@ -51,7 +51,8 @@ DSH Desktop Pure 自 v0.4.0 起适配 DSH 的 Web Token 认证：自动启动输
 - **端口策略（单端口，绝不静默漂移）**：复用优先（端口已有 Harness → 直接复用，状态标注「已复用」）；端口空闲 → 自动拉起 `dsh web`；被其他进程占用 → 弹窗给出**进程名 + PID**，「重试 / 改用 DSH Desktop Pure / 退出」。
 - **自绘单行标题栏**：状态点（🔵 Pure 页 / 🟢 已连接 / 🟡 启动中 / 🔴 已断开）+ `文件 / 视图 / 服务器` 菜单（固定在按钮正下方弹出、打开时 hover 即切换）+「在浏览器中打开」+「关机」+ 窗口控制（Win/Linux 自绘，macOS 原生交通灯）；窗口标题固定为 *DSH Desktop Pure*。
 - **关机弹窗与关闭提示**：「关机」按钮弹出壳自绘确认窗，列出已开启的 DSH 进程（本端启动 / 外部启动 × 本地 / 远程四象限，远程仅展示），勾选者随桌面端一并退出，默认勾选可在「桌面端配置 → 关机」设置；`✕` 关闭弹出「隐藏到系统托盘」提示，可勾选「不再提示」。
-- **内置「桌面端配置」页（DSH Desktop Pure 页）**：标题栏「文件」左侧的「页面」按钮可下拉切换 **桌面端配置 / DSH Web**。纯页参考 DSH Web 设置页风格（启动 / 外观 / DSH Web / 关机 / 更新日志 / 关于 六个分区），支持浅色 / 深色，并提供全屏 / 卡片布局切换（持久化）；DSH Web 分区支持**多端点 Tab**——自动判断当前系统（Windows 本机）、自动检测并拉起 WSL 内的 dsh web、可添加自定义远程地址（持久化）；Windows 本机启动失败时提供三步引导（Node/npm / DSH / 启动连接），支持复制手动命令、重新检测，并显示安装进度与失败信息；Node 一键安装使用 `winget` 的 `OpenJS.NodeJS.LTS`，缺少 winget 时提示从 [nodejs.org](https://nodejs.org/) 手动安装 LTS；DSH 一键安装执行 `npm install -g @deepseek-ai/dsh`，均仅在用户点击后执行；**完全独立于 dsh web**——服务未启动也能用；启动默认打开 Windows 页面，连不上则停留在端点自己的路由层状态页，不退出应用。
+- **桌面端配置**独立于 DSH Web。打开「启动」即可查看连接状态、管理本机与 WSL 服务，或设置默认页面。切换到「外观」「关机」「更新日志」「关于」可以调整偏好及检查更新。
+- **远程连接**可使用 HTTP(S) 链接或 SSH 隧道。连接失败时，错误与重试操作留在当前页面。
 - **系统托盘**：点 `✕`（带可关闭的提示）或「文件 → 最小化到托盘」隐藏到托盘，**dsh 服务器后台继续运行**；托盘右键：打开窗口 / 重启 dsh 服务器 / 退出（「退出」与标题栏「关机」走同一确认弹窗，所有退出路径都会移除托盘图标）。
 - **重启 dsh 服务器**：一键重启（兼容自建 / 复用实例），期间显示主题感知加载页，**不退出应用**；失败仅弹非阻塞警告，可重试。
 - **主题**：浅色 / 深色 / 跟随系统（`nativeTheme`，持久化到 `userData/theme.json`），壳 UI 自动换肤。
@@ -70,23 +71,25 @@ DSH Desktop Pure 自 v0.4.0 起适配 DSH 的 Web Token 认证：自动启动输
 
 > 代码层已完成全平台分支（进程管理、端口识别、窗口样式、快捷键、主题、托盘）；macOS / Linux 可自行构建体验，欢迎测试反馈与 PR。
 
+## 设置默认页面和远程连接
+
+1. 从「页面」打开「桌面端配置 → 启动」。点击上方的默认页面卡片会立即保存，下次启动生效。下方标签只切换当前操作的连接。
+2. 点击「添加」。已有 DSH Web 地址时选「链接模式」。通过 SSH 访问时选「SSH 模式」，在 Windows 上可直接选择系统 SSH 配置。
+3. 保存后，选择「在Pure中打开」或「在浏览器中打开」。远端需已启动 DSH Web。首次使用 SSH 时，请先在终端核对并信任主机密钥。
+
+SSH 模式默认检测远端 DSH 端口，并从 `51230` 起为每条连接分配固定的本地转发端口。若要改用其他端口，在「编辑」中勾选「设置本地转发端口」，输入端口并保存，然后重新连接。[查看端口、登录和排错说明](./docs/DETAILS.md#远程连接)
+
 ## 后续计划（Roadmap）
 
-1. **自定义端口** —— 已支持 `--port` / `DSH_DESKTOP_PORT`；计划增强为界面化配置 + 持久化。
-2. **远程 DSH Web 增强** —— 自定义远程地址已支持（v0.3.0，只读连接）；后续可评估远端启动 / 重启等管理能力。
-3. **配套 DSH 插件（增强桌面端体验）** —— 以 DSH 插件形式提供增强能力。**定位明确**：开发重心**始终在桌面端本体**，不会转移到「插件 ↔ 桌面端联动」；插件是**可选增强**，**不安装插件也保留绝大部分正常体验**，桌面端绝不依赖插件即可完整使用。
+- 评估远程 DSH 服务管理功能。
+- 探索可选的 DSH 插件，保留桌面端独立运行能力。
 
 ## 安装与运行
 
-1. **Windows 启动失败时**：按页面三步引导分别处理 Node/npm、DSH 与启动连接。Node 可点击一键安装（需要 winget），DSH 可点击一键执行全局 npm 安装；也可复制手动命令或重新检测。缺少 winget 时，请从 [nodejs.org](https://nodejs.org/) 手动安装 LTS 版 Node.js。
+新版 DSH 需要 Node.js 24.22.3 及以上的 24.x 版本，或 26.13.1 及以上版本。Windows 与 WSL 各自使用独立的 Node.js 环境。只连接远程服务时，本机无需安装 DSH。
 
-   手动安装 DSH：
-
-   ```bash
-   npm install -g @deepseek-ai/dsh
-   ```
-
-2. **Windows 用户**：到 [Releases](https://github.com/WJBFks/dsh-desktop-pure/releases) 下载 Windows 安装包，安装后双击运行即可。
+1. 下载并运行 [Windows x64 安装包](https://github.com/WJBFks/dsh-desktop-pure/releases/latest)。需要 SSH 连接时，请确保系统可以运行 `ssh`。
+2. 如需运行本机 DSH，可按 Windows 引导安装 Node.js 和 DSH，或在安装 Node.js 后运行 `npm install -g @deepseek-ai/dsh`。WSL 需要在对应发行版中安装。
 
 > 其他平台的构建方式、从源码运行、命令行配置等，详见 [详细说明](./docs/DETAILS.md)。
 

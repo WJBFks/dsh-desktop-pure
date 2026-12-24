@@ -1,11 +1,11 @@
 # DSH Desktop Pure
 
-**Tested DSH version**: `0.2.1-rc.2`
+**Tested on Windows** with Pure 0.6.0, Electron 45.8.2 and Node.js 26.15.1. DSH `0.3.0-rc.4`, `0.3.0-rc.5` and `0.4.0-alpha.1` passed startup, authentication and WebUI loading checks. [Repeat the tests](./docs/DETAILS.en.md#compatibility-tests)
 
 > A **zero-intrusion, pure-WebUI desktop shell** for DeepSeek Harness (`dsh web`): an Electron window that hosts the local Harness web app as a native desktop experience — **without modifying any DSH source code, resource, or configuration**.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Electron](https://img.shields.io/badge/Electron-31-47848F.svg)](https://www.electronjs.org)
+[![Electron](https://img.shields.io/badge/Electron-45.8.2-47848F.svg)](https://www.electronjs.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20released%20%C2%B7%20macOS%2FLinux%20coming%20soon-orange.svg)](#platform-support)
 
 **Language**：🇨🇳 [中文](./README.md)（default） · 🇬🇧 [English](./README.en.md)
@@ -42,7 +42,8 @@ DSH Desktop Pure supports DSH's Web token authentication from v0.4.0: the Token 
 - **Port policy (single port, never silently drifts)**: reuse first (a Harness already on the port → reused, marked "reused"); free port → auto-spawn `dsh web`; held by another process → dialog with **process name + PID**, "Retry / Close".
 - **Self-drawn one-row title bar**: status dot (🔵 Pure page / 🟢 connected / 🟡 starting / 🔴 disconnected) + `File / View / Server` menus (pinned directly under the button, hover-switch while open) + "open in browser" + shutdown button + window controls (drawn on Win/Linux, native traffic lights on macOS); window title pinned to *DSH Desktop Pure*.
 - **Shutdown dialog & close notice**: the shutdown button opens a shell-drawn confirm dialog listing running DSH processes in four quadrants (shell-started / externally-started × local / remote; remote is display-only), and checked processes exit with the shell; default checks are configured in Desktop Settings → Shutdown. `✕` shows a "hides to the system tray" notice with a "don't show again" checkbox.
-- **Built-in "桌面端配置" page (DSH Desktop Pure page)**: the "页面" button left of `File` in the title bar opens a dropdown to switch **桌面端配置 / DSH Web**. The Pure page mirrors the DSH Web settings-page style (six sections: Startup / Appearance / DSH Web / Shutdown / Changelog / About), supports light / dark, and offers a full-window / card layout toggle (persisted). The DSH Web section is a **multi-endpoint tab bar** — the host OS is auto-detected (Windows local), dsh web inside WSL is auto-detected and auto-spawned, and custom remote addresses can be added (persisted). When WSL / Node / DSH are not ready, WSL retains its four-step guide for installation and connection. When Windows local startup fails, a separate three-step guide checks external Node.js/npm, DSH, and startup connection. It supports copying manual commands, re-checking, and showing install progress/failure details. The Node one-click action uses winget to install `OpenJS.NodeJS.LTS`; without winget it points to [nodejs.org](https://nodejs.org/) for manual LTS installation. The DSH action runs `npm install -g @deepseek-ai/dsh`; installation occurs only after the user clicks. It is **fully independent of dsh web** — it works even when the server is down. The app starts on DSH Web; if it can't connect, it stays on the endpoint state page instead of exiting.
+- **Desktop Settings** works independently of DSH Web. Startup shows connection status, local and WSL service controls, and the default page. Appearance, Shutdown, Changelog and About provide preferences and update information.
+- **Remote connections** use HTTP(S) links or SSH tunnels. Errors and retry controls stay on the connection page.
 - **System tray**: `✕` (with an optional, dismissible notice) or "File → Minimize to tray" hides the window while **the dsh server keeps running in the background**; tray right-click: Show window / Restart dsh server / Quit ("Quit" opens the same shutdown dialog as the title-bar button; every exit path removes the tray icon).
 - **Restart dsh server**: one-click restart (works for self-spawned and reused instances) with a theme-aware loading page; the app **never quits** on restart; failures show a non-blocking warning and are retryable.
 - **Theme**: light / dark / follow system (`nativeTheme`, persisted to `userData/theme.json`); shell UI re-skins automatically.
@@ -61,23 +62,25 @@ DSH Desktop Pure supports DSH's Web token authentication from v0.4.0: the Token 
 
 > Code-level platform branching is complete (process management, port discovery, window chrome, shortcuts, theme, tray); macOS / Linux users can build it themselves — test feedback and PRs are welcome.
 
+## Default page and remote connections
+
+1. Open Pages → Desktop Settings → Startup. Selecting a default page card saves it immediately for the next launch. The connection tabs below determine which connection the action buttons use.
+2. Select Add. Choose Link for an existing DSH Web URL or SSH to forward the service over a tunnel. On Windows, you can select a system OpenSSH profile.
+3. Save the connection and open it in Pure or your browser. DSH Web must already be running on the remote machine. Verify the SSH host key in a terminal before the first connection.
+
+Pure detects the remote DSH port and assigns a fixed local forwarding port to each SSH connection starting at `51230`. To change it, open Edit, enable “设置本地转发端口”, enter an available port, save and reconnect. [Port settings, sign-in and troubleshooting](./docs/DETAILS.en.md#remote-connections)
+
 ## Roadmap
 
-1. **Custom port** — `--port` / `DSH_DESKTOP_PORT` already work; planned: a friendlier in-UI configuration with persistence.
-2. **Connect to a remote DSH Web** — point at a non-loopback `dsh web` instance (requires a security-model review; currently loopback only).
-3. **Companion DSH plugin (desktop enhancement)** — a DSH plugin that enhances the desktop experience. **Positioning is explicit**: development focus **always stays on the desktop app itself**, and will **not** shift to "plugin ↔ desktop linkage"; the plugin is an **optional enhancement** — **without it, the vast majority of the normal experience is preserved**, and the desktop app never depends on the plugin.
+- Evaluate service management for remote DSH instances.
+- Explore an optional DSH plugin while keeping the desktop app independent.
 
 ## Install & run
 
-1. **If Windows startup fails**: follow the three-step guide for Node.js/npm, DSH, and startup connection. The Node action uses winget; the DSH action runs the global npm install. You can also copy manual commands or re-check. Without winget, install the Node.js LTS release manually from [nodejs.org](https://nodejs.org/).
+Current DSH versions require Node.js 24.22.3 or later within 24.x, or 26.13.1 or later. Windows and WSL use separate Node.js installations. Remote-only connections require no local DSH installation.
 
-   Manual DSH installation:
-
-   ```bash
-   npm install -g @deepseek-ai/dsh
-   ```
-
-2. **Windows users**: download the Windows installer from [Releases](https://github.com/WJBFks/dsh-desktop-pure/releases), install it, and double-click to run.
+1. Download and run the [Windows x64 installer](https://github.com/WJBFks/dsh-desktop-pure/releases/latest). SSH connections require the system `ssh` client.
+2. To run DSH locally, follow the Windows setup guide or install Node.js and run `npm install -g @deepseek-ai/dsh`. For WSL, install both inside the distribution.
 
 > For building on other platforms, running from source, and command-line configuration, see the [detailed reference](./docs/DETAILS.en.md).
 

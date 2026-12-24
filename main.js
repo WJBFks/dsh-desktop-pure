@@ -41,6 +41,7 @@
 const {
   app,
   BaseWindow,
+  BrowserWindow,
   WebContentsView,
   Menu,
   Tray,
@@ -75,8 +76,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
+const { randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
-const { probe, probeSpawnedTokenUrl, probeWithGrace, findPortOwner, findPortOwnerAsync } = require('./port-probe.js');
+const { probeSpawnedTokenUrl, probeWithGrace, findPortOwner, findPortOwnerAsync } = require('./port-probe.js');
+const { supportsDshNode } = require('./dsh-node.js');
+const { createSshAuth } = require('./ssh-auth.js');
+const { parseSsh, readSshAliases, inspectDsh, resolveDshPort, openTunnel, selectSshPort, initializeSshPorts } = require('./ssh-tunnel.js');
+const { redactTokenUrls, pipeChildOutput, waitForServer, spawnWindowsDsh } = require('./dsh-runtime.js');
 const { fetchChangelog } = require('./changelog.js');
 const { checkLatestRelease } = require('./release-update.js');
 
@@ -88,7 +94,6 @@ const WINDOWS_RECOVERY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const WSL_DEFAULT_PORT = 13080;
 const READY_TIMEOUT_MS = 120_000;
 const PAGE_LOAD_TIMEOUT_MS = 30_000;
-const POLL_INTERVAL_MS = 300;
 const WINDOW_TITLE = 'DSH Desktop Pure';
 const TITLEBAR_HEIGHT = 40;
 const TITLEBAR_STATUS_HOVER_INTERVAL_MS = 80;
@@ -149,38 +154,15 @@ function resolveConfig() {
 
 /**
  * Spawn `dsh web --no-open --port <port>`.
- * On Windows, npm's global bin is a `.cmd` shim, so the command is built for
- * cmd.exe. Each token is passed as its own argv element: Node quotes each one
- * individually and cmd's /s switch strips the outer pair, so paths containing
- * spaces or backslashes survive. `--no-open` stops dsh from handing the URL to
- * the system browser.
+ * The npm Windows shim needs cmd.exe quoting. Unix launches dsh directly.
  */
 function spawnDsh(dshBin, port) {
   const args = ['web', '--no-open', '--port', String(port)];
   const stdio = ['ignore', 'pipe', 'pipe'];
   if (process.platform === 'win32') {
-    return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', dshBin, ...args], {
-      stdio,
-      windowsHide: true,
-      env: refreshedWindowsEnv()
-    });
+    return spawnWindowsDsh(dshBin, port, refreshedWindowsEnv());
   }
   return spawn(dshBin, args, { stdio });
-}
-
-/** Replace token-bearing URLs before they can reach a diagnostic log. */
-function redactTokenUrls(output) {
-  return String(output).replace(/https?:\/\/\S+/g, (candidate) => {
-    try {
-      const parsed = new URL(candidate);
-      if (!parsed.searchParams.has('token')) return candidate;
-      parsed.searchParams.set('token', 'REDACTED');
-      return parsed.toString();
-    } catch {
-      // A malformed URL cannot reliably contain a parsed token parameter.
-      return candidate;
-    }
-  });
 }
 
 // Windows recovery is intentionally narrow: its only purpose is to retain a
@@ -444,107 +426,7 @@ async function probeEndpointUrl(ep, url, options) {
   try {
     if (new URL(url).searchParams.has('token')) return probeSpawnedTokenUrl(url);
   } catch { /* regular probe classifies malformed URLs */ }
-  return probeWithGrace(url, options);
-}
-
-/**
- * Forward child output (verbose only) and capture the
- * `dsh web: http://…` URL line — this is how `--port 0` (OS-assigned)
- * instances are discovered. If a future dsh release changes that line, the
- * fixed-port path still works; only OS-assigned discovery degrades, and it
- * degrades to a clear "not ready" timeout rather than a crash.
- */
-function pipeChildOutput(child, verbose) {
-  let discoveredUrl = null;
-  let tail = '';
-  let stdoutDiscoveryTail = '';
-  let stdoutVerboseTail = '';
-  let stderrVerboseTail = '';
-  let stdoutVerboseDropping = false;
-  let stderrVerboseDropping = false;
-  const MAX_VERBOSE_LINE = 16 * 1024;
-  const remember = (chunk) => {
-    tail += chunk.toString('utf8');
-    if (tail.length > 16384) tail = tail.slice(-16384);
-  };
-  const writeVerbose = (stream, chunk) => {
-    if (!verbose) return;
-    let pending = stream === 'stdout' ? stdoutVerboseTail : stderrVerboseTail;
-    let dropping = stream === 'stdout' ? stdoutVerboseDropping : stderrVerboseDropping;
-    pending += chunk;
-    while (pending) {
-      if (dropping) {
-        const newline = pending.indexOf('\n');
-        if (newline === -1) { pending = ''; break; }
-        pending = pending.slice(newline + 1);
-        dropping = false;
-        continue;
-      }
-      const newline = pending.indexOf('\n');
-      if (newline === -1) {
-        if (pending.length > MAX_VERBOSE_LINE) {
-          // Do not emit a prefix: a token URL may span chunks and its value
-          // might not have ended yet. Drop this entire physical line instead.
-          process[stream].write(`[${stream} verbose line omitted: exceeds ${MAX_VERBOSE_LINE} bytes]\n`);
-          pending = '';
-          dropping = true;
-        }
-        break;
-      }
-      process[stream].write(redactTokenUrls(pending.slice(0, newline + 1)));
-      pending = pending.slice(newline + 1);
-    }
-    if (stream === 'stdout') {
-      stdoutVerboseTail = pending;
-      stdoutVerboseDropping = dropping;
-    } else {
-      stderrVerboseTail = pending;
-      stderrVerboseDropping = dropping;
-    }
-  };
-  const flushVerbose = (stream) => {
-    if (!verbose) return;
-    const pending = stream === 'stdout' ? stdoutVerboseTail : stderrVerboseTail;
-    const dropping = stream === 'stdout' ? stdoutVerboseDropping : stderrVerboseDropping;
-    if (stream === 'stdout') { stdoutVerboseTail = ''; stdoutVerboseDropping = false; }
-    else { stderrVerboseTail = ''; stderrVerboseDropping = false; }
-    if (!pending || dropping) return;
-    process[stream].write(redactTokenUrls(pending));
-  };
-  const discoverUrls = (completeOutput) => {
-    const matches = completeOutput.matchAll(/dsh web:\s*(https?:\/\/\S+)/g);
-    for (const match of matches) discoveredUrl = match[1];
-  };
-  child.stdout.setEncoding('utf8');
-  child.stderr.setEncoding('utf8');
-  child.stdout.on('data', (chunk) => {
-    remember(chunk);
-    writeVerbose('stdout', chunk);
-    try {
-      stdoutDiscoveryTail += chunk;
-      const newline = stdoutDiscoveryTail.lastIndexOf('\n');
-      if (newline !== -1) {
-        discoverUrls(stdoutDiscoveryTail.slice(0, newline + 1));
-        stdoutDiscoveryTail = stdoutDiscoveryTail.slice(newline + 1);
-      }
-      if (stdoutDiscoveryTail.length > 16384) stdoutDiscoveryTail = '';
-    } catch {
-      /* keep whatever was last discovered; never let parsing crash the shell */
-    }
-  });
-  child.stderr.on('data', (chunk) => {
-    remember(chunk);
-    writeVerbose('stderr', chunk);
-  });
-  child.stdout.on('end', () => {
-    // EOF terminates the final physical line, so a URL split across chunks
-    // remains discoverable without ever treating a partial chunk as complete.
-    try { discoverUrls(stdoutDiscoveryTail); } catch { /* keep last URL */ }
-    stdoutDiscoveryTail = '';
-    flushVerbose('stdout');
-  });
-  child.stderr.on('end', () => flushVerbose('stderr'));
-  return { discoveredUrl: () => discoveredUrl, tail: () => tail };
+  return probeWithGrace(url, ep?.kind === 'custom' ? { ...options, allowLoginPage: true } : options);
 }
 
 /** Kill the spawned tree (taskkill /T on Windows; SIGTERM elsewhere). */
@@ -581,43 +463,6 @@ function forceKillPid(pid) {
     /* ignore — the port may already be free */
     return false;
   }
-}
-
-// ---------------------------------------------------------------------------
-// Server readiness
-// ---------------------------------------------------------------------------
-
-/**
- * Poll until the harness serves on the fixed (or dsh-reported) URL. Because we
- * just spawned this child ourselves, a plain HTTP 200 is enough to call it
- * ready (assumeHarness) — no dependence on DSH's page markup surviving.
- */
-async function waitForServer(fixedUrl, urlProbe, child, timeoutMs, onProgress) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const discovered = urlProbe();
-    if (discovered !== null) {
-      let discoveredHasToken = false;
-      try {
-        discoveredHasToken = new URL(discovered).searchParams.has('token');
-      } catch {
-        // Let the regular probe classify malformed/future stdout as before.
-      }
-      if (discoveredHasToken && typeof onProgress === 'function') onProgress('authenticating', '正在验证 DSH 认证连接…');
-      const status = discoveredHasToken
-        ? await probeSpawnedTokenUrl(discovered)
-        : await probe(discovered, { assumeHarness: true });
-      if (status === 'harness') return discovered;
-    }
-    if (fixedUrl !== null && (await probe(fixedUrl, { assumeHarness: true })) === 'harness') {
-      return fixedUrl;
-    }
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(`dsh web exited early (code ${String(child.exitCode)})`);
-    }
-    await sleep(POLL_INTERVAL_MS);
-  }
-  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -699,13 +544,14 @@ async function spawnOnPort(cfg, port, dshBin, onProgress) {
  * Reuse detection is STRICT (needs a DSH structural marker) so a foreign HTTP
  * server is never mistaken for the harness.
  */
-async function resolveServerFor(cfg, ep, onProgress) {
+async function resolveServerFor(cfg, ep, onProgress, options) {
   const report = typeof onProgress === 'function' ? onProgress : () => {};
   const port = ep.port != null ? ep.port : cfg.port;
   // A freshly detected Windows npm shim may not yet be in Electron's inherited
   // PATH. Prefer the verified path (including an explicit --dsh path) instead
   // of making the user restart the desktop shell after installation.
-  const dshBin = (process.platform === 'win32' && ep.windows && ep.windows.dshPath) || ep.dshBin || cfg.dshBin;
+  const dshBin = (ep.dshBin && ep.dshBin !== 'dsh' ? ep.dshBin : null) ||
+    (process.platform === 'win32' && ep.windows && ep.windows.dshPath) || ep.dshBin || cfg.dshBin;
   // A manually supplied authentication URL is memory-only. Reuse it before a
   // bare fixed-port probe, which intentionally cannot authenticate itself.
   if (ep.authUrl && (await probeEndpointUrl(ep, ep.authUrl)) === 'harness') {
@@ -722,6 +568,12 @@ async function resolveServerFor(cfg, ep, onProgress) {
   // precedes normal reuse and accepts only the encrypted URL plus matching
   // listener PID, creation time, command line and token handshake.
   report('checking', '正在检查本机 DSH 服务…');
+  // Only the Windows guide's explicit auto-start can bypass stale recovery
+  // on a confirmed free fixed port. Never probe a saved token URL for this.
+  if (options?.startIfFree && process.platform === 'win32' && ep.kind === 'local' && port > 0 &&
+      await endpointPortIsFree({ kind: 'local', port })) {
+    return spawnOnPort(cfg, port, dshBin, report);
+  }
   // A force-start that already proved the old listener is gone must not be
   // blocked by an optional, retained recovery record whose owner lookup is
   // temporarily unavailable. The record remains untouched for later startup.
@@ -754,7 +606,7 @@ async function resolveServerFor(cfg, ep, onProgress) {
     // Windows has a dedicated, actionable local-start guide. Do not block its
     // router page behind a synchronous native dialog when a listener is busy
     // or DSH requires a token we do not possess (including no recovery file).
-    if (process.platform === 'win32') {
+    if (process.platform === 'win32' || ep._serviceAction) {
       const err = new Error(status === 'auth_required'
         ? '已检测到 DSH，但该实例需要认证 URL。请使用 dsh web 输出的完整地址。'
         : `端口 ${port} 已被占用，无法确认是可复用的 DSH。请检查该进程后重试。`);
@@ -781,17 +633,22 @@ function startupFile() {
   return path.join(app.getPath('userData'), 'startup.json');
 }
 
+function isStartupPage(page) {
+  return STARTUP_PAGES.has(page) || (typeof page === 'string' && getEndpoint(page)?.kind === 'custom');
+}
+
 function loadStartupPagePreference() {
   try {
     const record = JSON.parse(fs.readFileSync(startupFile(), 'utf8'));
-    return record && STARTUP_PAGES.has(record.page) ? record.page : null;
+    if (record && isStartupPage(record.page)) return record.page;
+    return typeof record?.page === 'string' && record.page.startsWith('ep-') ? 'pure' : null;
   } catch {
     return null;
   }
 }
 
 function saveStartupPagePreference(page) {
-  if (!STARTUP_PAGES.has(page)) return { ok: false, error: '无效的启动页面' };
+  if (!isStartupPage(page)) return { ok: false, error: '无效的启动页面' };
   try {
     fs.writeFileSync(startupFile(), JSON.stringify({ page }), { encoding: 'utf8', mode: 0o600 });
     startupPagePreference = page;
@@ -826,17 +683,11 @@ function loadEndpointsFile() {
 /** Build custom endpoint objects from the persisted list. */
 function loadCustomEndpoints() {
   const { custom } = loadEndpointsFile();
+  const ids = new Set();
   return custom
-    .filter(
-      (e) =>
-        e &&
-        typeof e.name === 'string' &&
-        e.name.trim() !== '' &&
-        typeof e.url === 'string' &&
-        /^https?:\/\//i.test(normalizeEndpointUrl(e.url))
-    )
+    .filter(e => e && typeof e.name === 'string' && e.name.trim() && (e.ssh || typeof e.url === 'string'))
     .map((e) => {
-      const parsed = parseCustomEndpoint(e.url);
+      const parsed = e.ssh ? parseSsh(e.ssh) : parseCustomEndpoint(e.url);
       if (!parsed.ok) return null;
       let token = null;
       let tokenError = false;
@@ -846,10 +697,17 @@ function loadCustomEndpoints() {
       } else if (parsed.token) {
         token = parsed.token; // legacy plaintext; initEndpoints migrates if possible
       }
+      const id = typeof e.id === 'string' && /^ep-[a-z0-9-]{1,64}$/.test(e.id) && !ids.has(e.id)
+        ? e.id : 'ep-' + randomUUID();
+      ids.add(id);
       return {
-      id: 'ep-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+      id,
+      needsIdMigration: id !== e.id,
       kind: 'custom',
       name: e.name.trim().slice(0, 40),
+      ssh: parsed.ssh || null,
+      sshLocalPort: parsed.ssh ? e.sshLocalPort : null,
+      sshLocalPortManual: !!parsed.ssh && e.sshLocalPortManual === true,
       url: parsed.url,
       token,
       encryptedToken: typeof e.encryptedToken === 'string' ? e.encryptedToken : null,
@@ -881,12 +739,14 @@ function persistEndpoints() {
     } else if (ep.kind === 'wsl') {
       const o = {};
       if (ep.name !== 'WSL') o.name = ep.name;
-      if (ep.port !== defPort) o.port = ep.port;
+      if (ep.port !== WSL_DEFAULT_PORT) o.port = ep.port;
       if (ep.dshOverride) o.dsh = ep.dshOverride;
       if (ep.urlOverride) o.url = ep.urlOverride;
       if (Object.keys(o).length) obj.wsl = o;
     } else if (ep.kind === 'custom') {
-      const saved = { name: ep.name, url: ep.url };
+      const saved = ep.ssh ? { name: ep.name, ssh: ep.ssh, sshLocalPort: ep.sshLocalPort } : { name: ep.name, url: ep.url };
+      if (ep.ssh && ep.sshLocalPortManual) saved.sshLocalPortManual = true;
+      saved.id = ep.id;
       if (ep.token) {
         const encryptedToken = encryptCustomToken(ep.token);
         if (encryptedToken === null) return false;
@@ -904,7 +764,9 @@ function persistEndpoints() {
     const temporary = file + '.tmp';
     fs.writeFileSync(temporary, JSON.stringify(obj, null, 2), { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(temporary, file);
-    for (const ep of appState.endpoints) if (ep.kind === 'custom') ep.needsTokenMigration = false;
+    for (const ep of appState.endpoints) {
+      if (ep.kind === 'custom') ep.needsTokenMigration = ep.needsIdMigration = false;
+    }
     return true;
   } catch {
     return false;
@@ -984,7 +846,7 @@ function applySavedToEndpoint(ep, saved) {
 }
 
 /** Build the endpoint list (idempotent; settings + custom endpoints from disk). */
-function initEndpoints(urlOverride) {
+async function initEndpoints(urlOverride) {
   const saved = loadEndpointsFile();
   const local = makeLocalEndpoint();
   applySavedToEndpoint(local, saved.local);
@@ -995,6 +857,16 @@ function initEndpoints(urlOverride) {
     eps.push(wsl);
   }
   eps.push(...loadCustomEndpoints());
+  appState.endpoints = eps;
+  try {
+    const portsChanged = await initializeSshPorts(eps);
+    if ((portsChanged || eps.some(ep => ep.needsTokenMigration || ep.needsIdMigration)) && !persistEndpoints()) {
+      console.warn('[Pure] 未能保存端点配置，SSH 端口分配仅在本次运行中有效。');
+    }
+  } catch {
+    // Port allocation must never block startup of the desktop or local endpoints.
+    console.warn('[Pure] 无法分配 SSH 本地转发端口。');
+  }
   // Explicit --url=/DSH_DESKTOP_URL becomes a registered endpoint, never a
   // raw untracked URL.
   if (
@@ -1002,7 +874,8 @@ function initEndpoints(urlOverride) {
     eps.every((e) => e.url !== urlOverride)
   ) {
     eps.push({
-      id: 'ep-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+      id: 'ep-' + randomUUID(),
+      needsIdMigration: true,
       kind: 'custom',
       name: '指定地址',
       url: urlOverride,
@@ -1013,10 +886,6 @@ function initEndpoints(urlOverride) {
       detail: ''
     });
   }
-  appState.endpoints = eps;
-  // A legacy custom URL may have contained token= in plaintext. Rewrite only
-  // after encryption succeeds; otherwise retain the source file untouched.
-  if (eps.some((ep) => ep.kind === 'custom' && ep.needsTokenMigration)) persistEndpoints();
   appState.activeEndpoint = 'local';
 }
 
@@ -1164,7 +1033,7 @@ async function wslProbeWithExec(executor) {
   let dshVersion = null;
   if (dshBin) {
     const vRes = await executor(
-      wslDistroArgs(distro, ['-e', 'bash', '-lc', `exec "${dshBin}" --version 2>/dev/null | tail -n 1`]),
+      wslDistroArgs(distro, ['-e', 'bash', '-ic', `exec "${dshBin}" --version 2>/dev/null | tail -n 1`]),
       15_000
     );
     if (!vRes.err) dshVersion = vRes.stdout.trim().split('\n').pop() || null;
@@ -1217,104 +1086,11 @@ async function wslProbe() {
  *  WSL2 localhost-forwarding (127.0.0.1:<port>), so no --host is needed.
  *  `-ic` sources .bashrc so nvm/volta node is on PATH for dsh's shebang. */
 function spawnWslDsh(dshBin, port, distro) {
-  const inner = `exec "${dshBin}" web --no-open --port ${port}`;
-  return spawn(wslExecutable(), wslDistroArgs(distro, ['-e', 'bash', '-ic', inner]), {
+  const inner = 'exec "$1" web --no-open --port "$2"';
+  return spawn(wslExecutable(), wslDistroArgs(distro, ['-e', 'bash', '-ic', inner, 'dsh-web', dshBin, String(port)]), {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true
   });
-}
-
-function runWslScript(script, timeoutMs, user = null, distro = null) {
-  const inner = user ? ['-u', user, '-e', 'bash', '-lc', script] : ['-e', 'bash', '-lc', script];
-  const args = wslDistroArgs(distro, inner);
-  return new Promise((resolve) => {
-    let out = '';
-    let child;
-    try {
-      child = spawn(wslExecutable(), args, {
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe']
-      });
-    } catch (err) {
-      resolve({ ok: false, err, out: '' });
-      return;
-    }
-    const timer = setTimeout(() => {
-      try { child.kill('SIGTERM'); } catch { /* ignore */ }
-      resolve({ ok: false, err: new Error('timeout'), out });
-    }, timeoutMs);
-    child.stdout.on('data', (d) => {
-      out += d.toString('utf8');
-      if (out.length > 16384) out = out.slice(-16384);
-    });
-    child.stderr.on('data', (d) => {
-      out += d.toString('utf8');
-      if (out.length > 16384) out = out.slice(-16384);
-    });
-    child.on('error', (err) => {
-      clearTimeout(timer);
-      resolve({ ok: false, err, out });
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ ok: code === 0, code, out });
-    });
-  });
-}
-
-async function recoverWslDshEarlyExit(cfg, ep, dsh, port, output) {
-  const portSafe = String(port || '').replace(/[^\d]/g, '') || '13080';
-  console.log('[wsl-recover] dsh web early exit; cleaning stale WSL dsh web and re-probing');
-  await runWslScript(
-    `pkill -f "dsh web --no-open --port ${portSafe}" 2>/dev/null || true; sleep 1; true`,
-    15_000, null, ep.wsl && ep.wsl.distro
-  );
-  const probe = await wslProbe();
-  ep.wsl = probe;
-  console.log('[wsl-recover] reprobe after early exit:', JSON.stringify(probe));
-  const freshDsh = ep.dshOverride || probe.dshBin || dsh;
-  if (!probe.dshBin && !ep.dshOverride) {
-    console.log('[wsl-recover] dsh missing; reinstalling to user npm prefix');
-    await runWslScript(
-      [
-        'export npm_config_prefix="$HOME/.local/share/.npm-global"',
-        'mkdir -p "$npm_config_prefix/bin" "$npm_config_prefix/lib/node_modules"',
-        'npm install -g @deepseek-ai/dsh --loglevel=verbose 2>&1 | tee "$HOME/dsh-install-dsh.log"; exit ${PIPESTATUS[0]}'
-      ].join('; '),
-      5 * 60_000, null, ep.wsl && ep.wsl.distro
-    );
-    const probe2 = await wslProbe();
-    ep.wsl = probe2;
-    return ep.dshOverride || probe2.dshBin || freshDsh;
-  }
-  const nodeMajor = parseInt(String(probe.node || '').replace(/^v/, ''), 10);
-  if (Number.isFinite(nodeMajor) && nodeMajor < 22) {
-    console.log(`[wsl-recover] Node ${probe.node} detected; upgrading to Node 22`);
-    await runWslScript(
-      [
-        'set -e',
-        'export DEBIAN_FRONTEND=noninteractive',
-        'if command -v apt-get >/dev/null 2>&1; then',
-        '  if ! command -v curl >/dev/null 2>&1; then apt-get update && apt-get install -y curl ca-certificates; fi',
-        '  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -',
-        '  apt-get install -y nodejs',
-        'elif command -v dnf >/dev/null 2>&1; then',
-        '  curl -fsSL https://rpm.nodesource.com/setup_22.x | bash -',
-        '  dnf install -y nodejs',
-        'elif command -v yum >/dev/null 2>&1; then',
-        '  curl -fsSL https://rpm.nodesource.com/setup_22.x | bash -',
-        '  yum install -y nodejs',
-        'fi',
-        'node --version && npm --version'
-      ].join('\n'),
-      5 * 60_000,
-      'root', ep.wsl && ep.wsl.distro
-    );
-    const probe3 = await wslProbe();
-    ep.wsl = probe3;
-    console.log('[wsl-recover] reprobe after Node upgrade:', JSON.stringify(probe3));
-  }
-  return ep.dshOverride || probe.dshBin || freshDsh;
 }
 
 /**
@@ -1331,44 +1107,38 @@ async function resolveWslServer(cfg, ep, onProgress) {
   // An explicit endpoint URL (via 编辑) is probed first and reused when it
   // answers; otherwise we reach the distro through 127.0.0.1 (WSL2 forwards
   // the Windows loopback into it).
-  const probeUrl = ep.urlOverride || `http://127.0.0.1:${port}`;
-  const status = await probeWithGrace(probeUrl);
+  const probeUrl = ep.authUrl || ep.urlOverride || `http://127.0.0.1:${port}`;
+  const status = await probeEndpointUrl(ep, probeUrl);
   if (status === 'harness') return { url: probeUrl, child: null };
+  if (status === 'auth_required') {
+    throw new Error('WSL 中已有 DSH 服务。请在桌面端配置中添加自定义端点，粘贴该实例输出的完整认证地址。');
+  }
   if (status !== 'free') {
     throw new Error(`端口 ${port} 已被占用（请在 WSL 终端执行 lsof -i :${port} 查看）`);
   }
-  let dsh = ep.dshOverride || info.dshBin;
+  const dsh = ep.dshOverride || info.dshBin;
   if (!dsh) throw new Error('WSL 内未检测到 dsh。请先在 WSL 中执行：npm install -g @deepseek-ai/dsh，或在「编辑」中手动指定 dsh 路径');
   const fixedUrl = `http://127.0.0.1:${port}`;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    report('starting', '正在启动 WSL 的 DSH 服务…');
-    const child = spawnWslDsh(dsh, port, info.distro);
-    let spawnError = null;
-    child.on('error', (err) => {
-      spawnError = err;
-    });
-    const urlSource = pipeChildOutput(child, cfg.verbose);
-    try {
-      // WSL cold start (booting the distro) is slower than a local spawn.
-      const readyUrl = await waitForServer(fixedUrl, urlSource.discoveredUrl, child, READY_TIMEOUT_MS + 60_000, report);
-      if (readyUrl === null) {
-        throw new Error(`WSL 内的 dsh web 未能在 ${READY_TIMEOUT_MS / 1000 + 60} 秒内就绪`);
-      }
-      return { url: readyUrl, child };
-    } catch (err) {
-      killChild(child);
-      if (spawnError !== null && spawnError.code === 'ENOENT') {
-        throw new Error('无法调用 wsl.exe（WSL 未安装或不可用）');
-      }
-      const output = urlSource.tail ? urlSource.tail() : '';
-      const earlyExit = /exited early/.test(String(err && err.message));
-      if (earlyExit && attempt === 1) {
-        console.log('[wsl-recover] initial dsh web output tail:\n' + redactTokenUrls(output).slice(-4000));
-        dsh = await recoverWslDshEarlyExit(cfg, ep, dsh, port, output);
-        continue;
-      }
-      throw err;
+  report('starting', '正在启动 WSL 的 DSH 服务…');
+  const child = spawnWslDsh(dsh, port, info.distro);
+  let spawnError = null;
+  child.on('error', (err) => {
+    spawnError = err;
+  });
+  const urlSource = pipeChildOutput(child, cfg.verbose);
+  try {
+    // WSL cold start (booting the distro) is slower than a local spawn.
+    const readyUrl = await waitForServer(fixedUrl, urlSource.discoveredUrl, child, READY_TIMEOUT_MS + 60_000, report);
+    if (readyUrl === null) {
+      throw new Error(`WSL 内的 dsh web 未能在 ${READY_TIMEOUT_MS / 1000 + 60} 秒内就绪`);
     }
+    return { url: readyUrl, child };
+  } catch (err) {
+    killChild(child);
+    if (spawnError !== null && spawnError.code === 'ENOENT') {
+      throw new Error('无法调用 wsl.exe（WSL 未安装或不可用）');
+    }
+    throw err;
   }
 }
 
@@ -1434,10 +1204,9 @@ async function detectWslEndpoint(kind) {
     } else if (info.error) {
       ep.status = 'error';
       ep.detail = info.error;
-    } else if (!info.node) {
-      // WSL is fine but Node.js is missing inside it: gray (unknown).
+    } else if (!supportsDshNode(info.node, info.dshVersion) || (!info.npm && !info.dshBin && !ep.dshOverride)) {
       ep.status = 'unknown';
-      ep.detail = 'WSL 内未安装 Node.js';
+      ep.detail = '请检查 WSL 的 Node.js 版本与 npm。新版 DSH 需要 Node.js 24.22.3+（24.x）或 ≥ 26.13.1。';
     } else if (!info.dshBin && !ep.dshOverride) {
       // WSL is fine but dsh is not installed there: never connected → gray
       // (unknown), with the hint kept in detail.
@@ -1486,11 +1255,9 @@ async function tickEndpoints() {
   ticking = true;
   try {
     for (const ep of appState.endpoints) {
-      if (ep.childAlive) {
-        ep.status = 'online';
-        ep.wasOnline = true;
-        continue;
-      }
+      if (ep._checking || ep._serviceAction || ep._stopping || ep._pendingConnect) continue;
+      const probeGeneration = ep._probeGeneration;
+      if (ep.childAlive && ep.status === 'online') continue;
       // WSL endpoint whose last detection found a problem: re-detect in the
       // BACKGROUND (kind 'auto' — never re-lands the guide page's step; only
       // the dot / detail / status bar update) so the endpoint recovers on its
@@ -1514,6 +1281,7 @@ async function tickEndpoints() {
         else target = `http://127.0.0.1:${ep.port}`;
       }
       const st = await probeEndpointUrl(ep, target);
+      if (probeGeneration !== ep._probeGeneration || ep._serviceAction || ep._stopping || ep._pendingConnect) continue;
       if (st === 'harness') {
         ep.status = 'online';
         ep.wasOnline = true;
@@ -1822,7 +1590,8 @@ function hardenWebContents(wc) {
     return { action: 'deny' };
   });
   // Never let the app navigate away from the harness or a registered endpoint.
-  wc.on('will-navigate', (event, target) => {
+  wc.on('will-navigate', (event) => {
+    const target = event.url;
     if (!isAllowedNavigation(target)) {
       event.preventDefault();
       if (/^https?:/i.test(target)) openExternalSafely(target);
@@ -1858,7 +1627,7 @@ function getEndpointView(epId) {
     event.preventDefault();
     if (win !== null) win.setTitle(WINDOW_TITLE);
   });
-  v.webContents.on('did-start-navigation', (_event, url, _isInPlace, isMainFrame) => {
+  v.webContents.on('did-start-navigation', ({ url, isMainFrame }) => {
     if (isMainFrame && startupState && startupState.endpointId === epId && /^https?:/i.test(url)) {
       v.webContents._startupNavigationSequence = startupState.sequence;
     }
@@ -2205,7 +1974,7 @@ function hideLoading() {}
 // changes which one is on-screen (layout() parks the other off-screen), so the
 // dsh web session is PRESERVED — it is not reloaded on every switch. The Pure
 // page is independent of the web server (file://); DSH Web is connected on
-// demand. The title-bar DSH icon (and the Pure page's "Open DSH Web") switch.
+// demand. The title-bar DSH icon (and the Pure page's "在Pure中打开") switch.
 // ---------------------------------------------------------------------------
 
 /** Show the dsh web view without re-navigating (preserves its session). */
@@ -2218,6 +1987,12 @@ function showWebOnly() {
 }
 
 /** Show the shell's own DSH Desktop Pure page (independent of dsh web). */
+function openDesktopSettings() {
+  pendingPureSection = 'startup';
+  enterPureView();
+  flushPendingPureSection();
+}
+
 function enterPureView(reason) {
   appState.view = 'pure';
   appState.currentPage = 'pure';
@@ -2265,7 +2040,7 @@ function routerUrl(epId, status, name, detail) {
 function wslStep(ep) {
   if (ep.wsl && ep.wsl.error) return 'install-wsl';
   if (!ep.wsl || !ep.wsl.installed) return 'install-wsl';
-  if (!ep.wsl.node) return 'install-node';
+  if (!supportsDshNode(ep.wsl.node, ep.wsl.dshVersion) || (!ep.wsl.npm && !ep.wsl.dshBin && !ep.dshOverride)) return 'install-node';
   if (!ep.wsl.dshBin && !ep.dshOverride) return 'install-dsh';
   return 'connect';
 }
@@ -2374,7 +2149,8 @@ function windowsRouterUrl(ep) {
 
 function windowsStep(ep) {
   const w = ep.windows || {};
-  if (!w.node || !w.npm) return 'install-node';
+  if (ep._windowsAuthRequired) return 'connect';
+  if (!supportsDshNode(w.node, w.dshVersion) || !w.npm) return 'install-node';
   if (!w.dshPath) return 'install-dsh';
   return 'connect';
 }
@@ -2577,9 +2353,9 @@ function pushWindowsInstallProgress(step, payload = {}) {
  *   6. Next visit to an already-connected route → jump straight to the
  *      backend (skip the router page)
  */
-function connectEndpoint(id) {
+function connectEndpoint(id, options) {
   const ep = getEndpoint(id);
-  if (ep === null || ep === undefined) return Promise.resolve();
+  if (!ep || ep._serviceAction || ep._stopping) return Promise.resolve();
   if (ep._pendingConnect) {
     // The work is shared, but an explicit second click must still bring its
     // in-progress route back after the user visited Pure/another endpoint.
@@ -2593,7 +2369,7 @@ function connectEndpoint(id) {
     setStatus({});
     return ep._pendingConnect;
   }
-  const pending = connectEndpointAttempt(id);
+  const pending = connectEndpointAttempt(id, options);
   ep._pendingConnect = pending;
   const cleanup = () => {
     if (ep._pendingConnect === pending) ep._pendingConnect = null;
@@ -2606,7 +2382,22 @@ function isCurrentEndpointAttempt(ep, sequence) {
   return getEndpoint(ep.id) === ep && ep._connectSequence === sequence;
 }
 
-async function connectEndpointAttempt(id) {
+function recordEndpointConnection(ep, { url, child, tokenAuth, recoveryIdentity }) {
+  const tokenUrl = ep.kind !== 'custom' && new URL(url).searchParams.has('token');
+  ep.authUrl = tokenUrl ? url : null;
+  ep.url = ep.kind === 'custom' || tokenUrl ? stripTokenUrl(url) : url;
+  ep.child = child;
+  ep.childAlive = child !== null;
+  ep.recoveryIdentity = recoveryIdentity || null;
+  ep.tokenAuth = Boolean(tokenAuth || tokenUrl || (ep.kind === 'custom' && ep.token));
+  ep.status = 'online';
+  if (ep.kind === 'local') ep._windowsAuthRequired = false;
+  ep.wasOnline = true;
+  ep.detail = '';
+  if (child !== null) bindChildExit(child, ep);
+}
+
+async function connectEndpointAttempt(id, options) {
   const cfg = appState.cfg;
   if (cfg === null) return;
   const ep = getEndpoint(id);
@@ -2620,56 +2411,13 @@ async function connectEndpointAttempt(id) {
   appState.currentPage = ep.id;
   refreshDshMenu();
 
-  // Same harness INSTANCE already on screen (the endpoint's target address
-  // resolves to the host we are displaying, whether or not it is "the same
-  // endpoint") → instant switch: zero re-navigation, session untouched.
-  let targetHost = null;
-  try {
-    const target =
-      ep.kind === 'custom'
-        ? customRuntimeUrl(ep)
-        : ep.urlOverride || `http://127.0.0.1:${ep.port}`;
-    if (target) targetHost = new URL(target).host;
-  } catch {
-    /* unparseable target → no shortcut */
-  }
-  if (appState.url !== null && targetHost !== null) {
-    let curHost = null;
-    try {
-      curHost = new URL(appState.url).host;
-    } catch {
-      /* ignore */
-    }
-    if (
-      curHost === targetHost &&
-      (ep.childAlive || (await probeEndpointUrl(ep, appState.url, { assumeHarness: true })) === 'harness')
-    ) {
-      if (!isCurrentEndpointAttempt(ep, sequence)) return;
-      const currentLocalToken = ep.kind === 'local' && (() => {
-        try { return new URL(appState.url).searchParams.has('token'); } catch { return false; }
-      })();
-      ep.authUrl = currentLocalToken ? appState.url : null;
-      ep.url = ep.kind === 'custom' || currentLocalToken ? stripTokenUrl(appState.url) : appState.url;
-      ep.status = 'online';
-      ep.wasOnline = true;
-      ep.detail = '';
-      if (appState.displayEndpoint === null || appState.displayEndpoint === ep.id) {
-        appState.displayEndpoint = ep.id;
-        appState.url = ep.kind === 'custom' ? customRuntimeUrl(ep) : ep.url;
-      }
-      showWebOnly();
-      pushPureInfo();
-      return;
-    }
-  }
-
-  // Already showing THIS endpoint (its own recorded URL) and it answers →
-  // keep the session as-is.
+  // Different endpoint IDs can share a host but have distinct paths,
+  // credentials and WebContents. Only reuse the selected endpoint's own view.
   if (appState.displayEndpoint === ep.id && appState.url !== null) {
     const reachable =
       ep.childAlive || (await probeEndpointUrl(ep, appState.url, { assumeHarness: true })) === 'harness';
+    if (!isCurrentEndpointAttempt(ep, sequence) || appState.currentPage !== ep.id) return;
     if (reachable) {
-      if (!isCurrentEndpointAttempt(ep, sequence)) return;
       ep.status = 'online';
       ep.wasOnline = true;
       ep.detail = '';
@@ -2677,12 +2425,13 @@ async function connectEndpointAttempt(id) {
       pushPureInfo();
       return;
     }
+    if (ep.ssh) closeSshTunnel(ep);
   }
 
   // ⑥ Backend already connected → jump straight to the backend (skip router).
   if (ep.status === 'online' && ep.url !== null) {
     getEndpointView(ep.id); // ensure the view exists
-    const endpointUrl = ep.kind === 'custom' ? customRuntimeUrl(ep) : ep.url;
+    const endpointUrl = ep.kind === 'custom' ? customRuntimeUrl(ep) : (ep.authUrl || ep.url);
     appState.url = endpointUrl;
     appState.displayEndpoint = ep.id;
     layout(); // webView is now this endpoint's own view
@@ -2692,7 +2441,8 @@ async function connectEndpointAttempt(id) {
     //  do loadWeb.)
     const wc =
       webView !== null && !webView.webContents.isDestroyed() ? webView.webContents : null;
-    if (wc === null || !sameOrigin(wc.getURL(), endpointUrl)) {
+    if (ep._reloadAfterStart || wc === null || !sameOrigin(wc.getURL(), endpointUrl)) {
+      ep._reloadAfterStart = false;
       loadWeb(endpointUrl);
     }
     setStatus({});
@@ -2715,7 +2465,6 @@ async function connectEndpointAttempt(id) {
   showStartupOverlay(ep, sequence, 'checking', '正在检查 DSH 服务…');
   if (ep.kind === 'wsl') {
     loadWeb(wslRouterUrl(ep));
-    detectWslEndpoint('first').catch(() => {});
   } else {
     loadWeb(routerUrl(ep.id, 'starting', ep.name));
   }
@@ -2732,20 +2481,31 @@ async function connectEndpointAttempt(id) {
       if (ep.tokenError) {
         throw new Error('保存的认证凭据无法读取，请重新输入 token 后重试');
       }
+      if (ep.ssh) {
+        pushStartupProgress(ep, sequence, 'checking', '正在通过 SSH 检测远端 DSH 和监听端口…');
+        await ensureSshTunnel(ep);
+        if (!isCurrentEndpointAttempt(ep, sequence)) return;
+      }
       pushStartupProgress(ep, sequence, 'checking', '正在检测远程 DSH 服务…');
-      // View-only: the remote dsh web must already be running (and must have
-      // been told to trust our host via --trusted-host).
+      // Remote services must already be running, including when forwarded over SSH.
       const remoteUrl = customRuntimeUrl(ep);
       if (!remoteUrl) throw new Error('未设置地址');
       const st = await probeEndpointUrl(ep, remoteUrl, { assumeHarness: true });
+      if (ep.ssh && customRuntimeUrl(ep) !== remoteUrl) throw new Error('SSH 隧道已断开。');
       if (st !== 'harness') {
-        throw new Error(
-          '无法连接该远程地址。请确认远端 dsh web 正在运行，且启动时通过 --trusted-host 声明了本端访问的主机'
-        );
+        if (st === 'auth_required') {
+          const error = new Error(ep.token ? '已保存的 Token 未通过验证，请重新输入。' : '请输入远端 DSH Web 的 Token。');
+          error.code = 'remote_auth_required';
+          throw error;
+        }
+        if (ep.ssh) throw new Error('SSH 隧道已建立，请检查远端 DSH Web 端口和 Token。');
+        throw new Error('无法连接远程 DSH Web。请确认服务已启动，并检查访问地址、端口和网络连接。');
       }
       url = remoteUrl;
     } else if (ep.kind === 'wsl') {
       pushStartupProgress(ep, sequence, 'starting', '正在检测并启动 WSL 的 DSH…');
+      await detectWslEndpoint('first');
+      if (!isCurrentEndpointAttempt(ep, sequence)) return;
       ({ url, child } = await resolveWslServer(
         cfg, ep, (phase, detail) => pushStartupProgress(ep, sequence, phase, detail)
       ));
@@ -2756,25 +2516,12 @@ async function connectEndpointAttempt(id) {
         url = cfg.urlOverride;
       } else {
         ({ url, child, tokenAuth, recoveryIdentity } = await resolveServerFor(
-          cfg, ep, (phase, detail) => pushStartupProgress(ep, sequence, phase, detail)
+          cfg, ep, (phase, detail) => pushStartupProgress(ep, sequence, phase, detail), options
         ));
       }
     }
     if (!isCurrentEndpointAttempt(ep, sequence)) return;
-    const localTokenUrl = ep.kind === 'local' && (() => {
-      try { return new URL(url).searchParams.has('token'); } catch { return false; }
-    })();
-    ep.authUrl = localTokenUrl ? url : null;
-    ep.url = ep.kind === 'custom' || localTokenUrl ? stripTokenUrl(url) : url;
-    ep.child = child;
-    ep.childAlive = child !== null;
-    ep.recoveryIdentity = recoveryIdentity || null;
-    ep.tokenAuth = tokenAuth || (ep.kind === 'custom' && Boolean(ep.token));
-    ep.status = 'online';
-    if (ep.kind === 'local') ep._windowsAuthRequired = false;
-    ep.wasOnline = true;
-    ep.detail = '';
-    if (child !== null) bindChildExit(child, ep);
+    recordEndpointConnection(ep, { url, child, tokenAuth, recoveryIdentity });
     // The user may have switched away while this was running (e.g. test →
     // Windows): then the result only updates the endpoint's STATE (dot /
     // detail) — it must NOT take over the view.
@@ -2805,6 +2552,8 @@ async function connectEndpointAttempt(id) {
     ep.status = 'error';
     ep.detail = err.message;
     ep._windowsAuthRequired = process.platform === 'win32' && ep.kind === 'local' && err.code === 'auth_required';
+    const remoteAuth = ep.kind === 'custom' && err.code === 'remote_auth_required';
+    if (ep.ssh && ep._sshController && !remoteAuth) closeSshTunnel(ep);
     if (appState.currentPage === ep.id) {
       hideStartupOverlay(ep.id, sequence);
       appState.url = null;
@@ -2820,7 +2569,7 @@ async function connectEndpointAttempt(id) {
         loadWeb(windowsRouterUrl(ep));
         detectWindowsEndpoint('first').catch(() => {});
       } else {
-        loadWeb(ep.kind === 'wsl' ? wslRouterUrl(ep) : routerUrl(ep.id, 'error', ep.name, err.message));
+        loadWeb(ep.kind === 'wsl' ? wslRouterUrl(ep) : routerUrl(ep.id, remoteAuth ? 'remote-auth' : 'error', ep.name, err.message));
       }
       setStatus({ reason: `无法连接「${ep.name}」：${err.message}` });
     }
@@ -2850,7 +2599,7 @@ async function enterWebView() {
     const ep = getEndpoint(appState.displayEndpoint);
     const reachable =
       (ep !== null && ep.childAlive) ||
-      (await probe(appState.url, { assumeHarness: true })) === 'harness';
+      (await probeEndpointUrl(ep, appState.url, { assumeHarness: true })) === 'harness';
     if (reachable) {
       showWebOnly(); // preserve the existing session
       return;
@@ -2900,17 +2649,28 @@ function buildPureInfo() {
       id: e.id,
       kind: e.kind,
       name: e.name,
-      url: stripTokenUrl(e.url) || null,
+      ssh: e.ssh || null,
+      sshLocalPort: e.sshLocalPort || null,
+      sshLocalPortManual: !!e.sshLocalPortManual,
+      sshOpening: Boolean(e._sshOpening),
+      sshReport: e.sshReport || null,
+      url: stripTokenUrl(endpointBrowserUrl(e)) || null,
       status: e.status,
+      checking: Boolean(e._checking),
+      serviceAction: e._serviceAction || null,
+      serviceRunning: Boolean(e.childAlive || e.status === 'online'),
+      canStopService: canSafelyOperatePageServer(e),
       detail: e.detail || '',
       // Per-endpoint settings (for the 编辑 form).
       port: e.port != null ? e.port : null,
       dsh: e.kind === 'local' ? e.dshBin : null,
       dshOverride: e.kind === 'wsl' ? e.dshOverride || null : null,
       urlOverride: e.kind === 'local' || e.kind === 'wsl' ? e.urlOverride || null : null,
+      distro: e.kind === 'wsl' ? e.wsl?.distro || null : null,
+      detectedDsh: e.kind === 'local' ? e.windows?.dshPath || null : null,
       wslIp: e.kind === 'wsl' && e.wsl ? e.wsl.ip : null,
-      wslDsh: e.kind === 'wsl' && e.wsl ? e.wsl.dshBin : null
-      , hasToken: e.kind === 'custom' ? Boolean(e.token || e.encryptedToken) : false
+      wslDsh: e.kind === 'wsl' && e.wsl ? e.wsl.dshBin : null,
+      hasToken: e.kind === 'custom' ? Boolean(e.token || e.encryptedToken) : false
     })),
     activeEndpoint: appState.activeEndpoint,
     displayEndpoint: appState.displayEndpoint,
@@ -3242,7 +3002,7 @@ function refreshTrayMenu() {
     { label: `重启 dsh 服务器${suffix}`, enabled, click: () => restartCurrentPageServer() },
     { label: `关闭 dsh 服务器${suffix}`, enabled, click: () => stopCurrentPageServer() },
     { type: 'separator' },
-    { label: '桌面端配置', click: () => { showWindow(); enterPureView(); } },
+    { label: '桌面端配置', click: () => { showWindow(); openDesktopSettings(); } },
     // Same shell-drawn 关机 dialog as the title-bar button: one exit semantic
     // for both entry points (process checkboxes + tray cleanup).
     { label: '退出', click: () => showShutdownDialog() }
@@ -3350,7 +3110,7 @@ function menuHeight(items) {
 
 /** Action handlers keyed by menu item id (shared by dropdown + accelerators). */
 const menuActions = {
-  'view-pure': () => enterPureView(),
+  'view-pure': openDesktopSettings,
   'view-web': () => enterWebView(),
   reload: () => {
     const wc = mainContents();
@@ -3378,7 +3138,7 @@ const menuActions = {
   'theme-dark': () => setThemeSource('dark'),
   'restart-current': () => restartCurrentPageServer(),
   'stop-current': () => stopCurrentPageServer(),
-  'desktop-config': () => enterPureView(),
+  'desktop-config': openDesktopSettings,
   // 关机 confirmation modal (shell-drawn, see showShutdownDialog / menu.html):
   // the modal sends back the checked endpoint ids; before-quit stops only
   // those. A malformed/absent payload keeps the default stop-everything plan.
@@ -3676,9 +3436,9 @@ async function runStartupPreference() {
     probeWslInBackground();
     return;
   }
-  if (page === 'local') {
+  if (page === 'local' || (page && getEndpoint(page)?.kind === 'custom')) {
     probeWslInBackground();
-    connectEndpoint('local').catch(() => {});
+    connectEndpoint(page).catch(() => {});
     return;
   }
   if (process.platform !== 'win32' || getEndpoint('wsl') === null) {
@@ -3739,8 +3499,11 @@ ipcMain.handle('pure:set-setting', (event, key, value) => {
 });
 
 ipcMain.handle('pure:set-startup-page', (event, page) => {
-  if (!isPureSender(event) || !STARTUP_PAGES.has(page)) return { ok: false, error: 'unavailable' };
+  if (!isPureSender(event) || !isStartupPage(page)) return { ok: false, error: 'unavailable' };
   if (page === 'wsl' && !wslStartupAvailable()) return { ok: false, error: 'WSL 当前不可用' };
+  if (!STARTUP_PAGES.has(page) && getEndpoint(page).needsIdMigration && !persistEndpoints()) {
+    return { ok: false, error: '无法保存此连接，请检查配置目录。' };
+  }
   const result = saveStartupPagePreference(page);
   if (result.ok) {
     startupFlowGeneration += 1;
@@ -3872,9 +3635,10 @@ ipcMain.on('pure:set-theme', (_event, source) => {
   setThemeSource(String(source));
 });
 
-/** "Open DSH Web" from the Pure page: resolve + load the given (or selected) endpoint. */
-ipcMain.on('pure:open-web', (_event, id) => {
-  connectEndpoint(typeof id === 'string' && id !== '' ? id : appState.activeEndpoint);
+/** Open precisely the endpoint selected in the settings view. */
+ipcMain.on('pure:open-web', (event, id) => {
+  if (!isPureSender(event) || typeof id !== 'string' || !id) return;
+  connectEndpoint(id);
 });
 
 /** Hand a web URL to the system browser (about / repo links from the Pure page). */
@@ -3882,14 +3646,11 @@ ipcMain.on('pure:open-external', (_event, raw) => {
   if (typeof raw === 'string' && /^https?:\/\//i.test(raw)) openExternalSafely(raw);
 });
 
-/** "Restart dsh server" from the Pure page (the given, displayed, or selected endpoint). */
-ipcMain.on('pure:restart', (event, id) => {
-  if (!isPureSender(event)) return;
-  restartServer(
-    typeof id === 'string' && id !== ''
-      ? id
-      : appState.displayEndpoint || appState.activeEndpoint
-  );
+ipcMain.handle('pure:manage-service', (event, id, action) => {
+  if (!isPureSender(event) || appState.view !== 'pure' || id !== appState.activeEndpoint) {
+    return { ok: false, error: '当前连接已改变，请重试。' };
+  }
+  return manageEndpointService(getEndpoint(id), action);
 });
 
 /**
@@ -4011,13 +3772,13 @@ ipcMain.on('router:wsl-install-node', () => {
     'export DEBIAN_FRONTEND=noninteractive',
     'if command -v apt-get >/dev/null 2>&1; then',
     '  if ! command -v curl >/dev/null 2>&1; then apt-get update && apt-get install -y curl ca-certificates; fi',
-    '  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -',
+    '  curl -fsSL https://deb.nodesource.com/setup_26.x | bash -',
     '  apt-get install -y nodejs',
     'elif command -v dnf >/dev/null 2>&1; then',
-    '  curl -fsSL https://rpm.nodesource.com/setup_22.x | bash -',
+    '  curl -fsSL https://rpm.nodesource.com/setup_26.x | bash -',
     '  dnf install -y nodejs',
     'elif command -v yum >/dev/null 2>&1; then',
-    '  curl -fsSL https://rpm.nodesource.com/setup_22.x | bash -',
+    '  curl -fsSL https://rpm.nodesource.com/setup_26.x | bash -',
     '  yum install -y nodejs',
     'elif command -v pacman >/dev/null 2>&1; then',
     '  pacman -Sy --noconfirm nodejs npm',
@@ -4072,6 +3833,63 @@ ipcMain.on('router:retry', (event) => {
   connectEndpoint(id).catch(() => {});
 });
 
+// Only the shell-owned authentication page may submit a replacement token.
+// The destination always comes from the selected endpoint, never the form.
+async function connectRemoteAuth(event, input) {
+  const id = appState.currentPage;
+  const ep = getEndpoint(id);
+  if (!ep || ep.kind !== 'custom' || !isRouterSender(event, id)) {
+    return { ok: false, error: '当前页面不可执行认证连接。' };
+  }
+  const page = new URL(event.sender.getURL()).searchParams;
+  if (page.get('status') !== 'remote-auth' || page.get('ep') !== id || !ep.url || ep._pendingConnect || ep._remoteAuthPending) {
+    return { ok: false, error: '连接已变化，请重新打开此连接。' };
+  }
+  const token = typeof input === 'string' ? input.trim() : '';
+  if (!validCustomToken(token) || /^https?:\/\//i.test(token)) {
+    return { ok: false, error: '请只输入 DSH Web Token，不要粘贴完整链接。' };
+  }
+  const target = ep.url;
+  const sequence = ep._connectSequence;
+  const frame = event.senderFrame;
+  ep._remoteAuthPending = true;
+  try {
+    const url = new URL(target);
+    url.searchParams.set('token', token);
+    const result = await probeSpawnedTokenUrl(url.toString());
+    if (!isCurrentEndpointAttempt(ep, sequence) || ep.url !== target || event.sender.isDestroyed() ||
+        frame !== event.sender.mainFrame || !isRouterSender(event, id)) {
+      return { ok: false, error: '连接已变化，请重新打开此连接。' };
+    }
+    if (result !== 'harness') {
+      return { ok: false, error: result === 'auth_required' ? 'Token 无效或已过期，请重新输入。' : '连接失败，请检查远端服务。' };
+    }
+    const previous = ep.token;
+    ep.token = token;
+    if (!persistEndpoints()) {
+      ep.token = previous;
+      return { ok: false, error: '无法安全保存 Token，请检查系统凭据存储。' };
+    }
+    ep.tokenError = false;
+    ep.encryptedToken = null;
+    ep._probeGeneration = (ep._probeGeneration || 0) + 1;
+    ep._checking = false;
+    ep.tokenAuth = true;
+    ep.status = 'online';
+    ep.wasOnline = true;
+    ep.detail = '';
+    ep._reloadAfterStart = true;
+    await connectEndpoint(id);
+    return { ok: true };
+  } catch {
+    return { ok: false, error: '认证连接失败，请重试。' };
+  } finally {
+    ep._remoteAuthPending = false;
+  }
+}
+
+ipcMain.handle('router:remote-connect-auth', connectRemoteAuth);
+
 function runWindowsInstall(step, file, args, detail) {
   // The IPC handler obtains the shared lock before its asynchronous `where`.
   // Keep this helper usable only while that lock is held.
@@ -4115,10 +3933,10 @@ ipcMain.on('router:windows-recheck', (event) => {
   if (!isLocalRouterSender(event) || isWindowsBusy()) return;
   detectWindowsEndpoint('manual').catch(() => {});
 });
-ipcMain.on('router:windows-retry', (event) => {
+ipcMain.on('router:windows-retry', (event, startIfFree) => {
   if (!isLocalRouterSender(event) || isWindowsBusy()) return;
   windowsStartInFlight = true;
-  connectEndpoint('local').catch(() => {}).finally(() => {
+  connectEndpoint('local', { startIfFree: startIfFree === true }).catch(() => {}).finally(() => {
     windowsStartInFlight = false;
     // connectEndpoint catches its own startup failures. Its first-run probe
     // was deliberately blocked by the start lock, so run a fresh probe only
@@ -4369,8 +4187,135 @@ function parseCustomEndpoint(raw, explicitToken) {
   return { ok: true, url: parsed.toString(), token };
 }
 
+function closeSshTunnel(ep) {
+  const controller = ep._sshController;
+  ep._sshController = null;
+  ep._sshOpening = null;
+  ep._probeGeneration = (ep._probeGeneration || 0) + 1;
+  ep._checking = false;
+  ep.url = null;
+  if (controller) controller.abort();
+  if (appState.displayEndpoint === ep.id) appState.url = null;
+}
+
+ipcMain.on('pure:disconnect-ssh', (event, id) => {
+  if (!isPureSender(event)) return;
+  const ep = getEndpoint(id);
+  if (!ep?.ssh || !ep._sshController || ep._pendingConnect) return;
+  closeSshTunnel(ep);
+  ep.status = 'offline';
+  ep.detail = 'SSH 隧道已断开，重新打开时连接。';
+  refreshDshMenu();
+  setStatus({});
+});
+
+// The prompt belongs to the shell, independent of the selected web view.
+function askSshPassword(ep, message, retry, signal) {
+  if (!win || win.isDestroyed() || signal.aborted || getEndpoint(ep.id) !== ep) return null;
+  const target = ep.ssh.user ? ep.ssh.user + '@' + ep.ssh.host : ep.ssh.host;
+  const popup = new BrowserWindow({
+    parent: win, modal: true, show: false, useContentSize: true,
+    width: 440, height: 290, resizable: false, minimizable: false, maximizable: false,
+    autoHideMenuBar: true, title: 'SSH 身份验证',
+    webPreferences: {
+      preload: path.join(__dirname, 'ssh-password-preload.js'),
+      sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false,
+      partition: 'pure-ssh-prompt', spellcheck: false
+    }
+  });
+  popup.setMenu(null);
+  const wc = popup.webContents;
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', event => event.preventDefault());
+  return new Promise(resolve => {
+    let done = false;
+    function cancel() { finish(null); }
+    function finish(value) {
+      if (done) return;
+      done = true;
+      signal.removeEventListener('abort', cancel);
+      if (!popup.isDestroyed()) popup.destroy();
+      resolve(value);
+    }
+    popup.once('closed', cancel);
+    signal.addEventListener('abort', cancel, { once: true });
+    wc.once('render-process-gone', cancel);
+    wc.ipc.on('ssh:answer', (event, value) => {
+      if (event.senderFrame !== wc.mainFrame) return;
+      finish(typeof value === 'string' ? value : null);
+    });
+    popup.loadFile(path.join(__dirname, 'ssh-password.html')).then(() => {
+      if (done) return;
+      wc.send('ssh:challenge', { target, message, retry });
+      popup.show();
+    }).catch(cancel);
+  });
+}
+
+function ensureSshTunnel(ep) {
+  if (ep._sshOpening) return ep._sshOpening;
+  if (ep._sshController && ep.url && ep.status === 'online') return Promise.resolve();
+  if (ep._sshController) closeSshTunnel(ep);
+  ep.sshReport = null;
+  ep.detail = '';
+  const controller = new AbortController();
+  ep._sshController = controller;
+  const onExit = () => {
+    if (ep._sshController !== controller) return;
+    ep._sshController = null;
+    ep.url = null;
+    ep._probeGeneration = (ep._probeGeneration || 0) + 1;
+    ep._checking = false;
+    ep.status = 'offline';
+    ep.detail = 'SSH 隧道已断开，请重新打开连接。';
+    if (appState.displayEndpoint === ep.id) appState.url = null;
+    pushPureInfo();
+    setStatus({});
+  };
+  // A reconnect may discover a different remote port. The local port is fixed.
+  const auth = createSshAuth(controller, (message, retry, signal) => askSshPassword(ep, message, retry, signal));
+  ep._sshOpening = inspectDsh(ep.ssh, controller.signal, undefined, auth).then(async report => {
+    if (getEndpoint(ep.id) !== ep || ep._sshController !== controller) {
+      throw new Error('SSH 检测已取消。');
+    }
+    ep.sshReport = { ...report, checkedAt: Date.now() };
+    pushPureInfo();
+    const remotePort = resolveDshPort(ep.ssh, report);
+    const url = await openTunnel({ ...ep.ssh, remotePort, localPort: ep.sshLocalPort }, onExit, controller.signal, undefined, auth);
+    if (getEndpoint(ep.id) !== ep || ep._sshController !== controller) throw new Error('SSH 连接已取消。');
+
+    // Verify a candidate without credentials before exposing it to any other
+    // code. A DSH-specific login response also proves the Web server is live.
+    const status = await probeWithGrace(url, { noRedirect: true });
+    if (getEndpoint(ep.id) !== ep || ep._sshController !== controller) throw new Error('SSH 隧道已断开。');
+    if (status !== 'harness' && status !== 'auth_required') {
+      throw new Error('未能通过 SSH 确认远端 127.0.0.1:' + remotePort +
+        ' 上的 DSH Web。请核对服务监听地址，并在「编辑」中设置实际 DSH 端口。');
+    }
+    const ports = [...new Set([...(report?.ports || []), remotePort])];
+    ep.sshReport = { installed: true, state: 'running', ports, checkedAt: Date.now() };
+    // Keep the verified tunnel available for DSH's login page or inline authentication.
+    ep.url = url;
+  }).catch(error => {
+    if (controller.signal.aborted) error = new Error('已取消 SSH 连接。');
+    if (ep._sshController === controller) {
+      ep._sshController = null;
+      ep.status = 'error';
+      ep.detail = error.message;
+    }
+    controller.abort();
+    throw error;
+  }).finally(() => {
+    auth.dispose();
+    if (ep._sshController === controller || !ep._sshController) ep._sshOpening = null;
+    pushPureInfo();
+  });
+  pushPureInfo();
+  return ep._sshOpening;
+}
+
 function customRuntimeUrl(ep) {
-  if (!ep || !ep.token) return ep && ep.url;
+  if (!ep || !ep.url || !ep.token) return ep && ep.url;
   const parsed = new URL(ep.url);
   parsed.searchParams.set('token', ep.token);
   return parsed.toString();
@@ -4380,7 +4325,7 @@ function sameEndpointOrigin(a, b) {
   try { return new URL(a).origin === new URL(b).origin; } catch { return false; }
 }
 
-function editCustomEndpoint(ep, patch) {
+function editCustomEndpoint(ep, patch, forwarding = ep) {
   const next = Object.assign({}, ep);
   const name = typeof patch.name === 'string' ? patch.name.trim().slice(0, 40) : '';
   if (name) next.name = name;
@@ -4388,13 +4333,20 @@ function editCustomEndpoint(ep, patch) {
   const explicitToken = tokenProvided ? patch.token : undefined;
   if (tokenProvided && typeof explicitToken !== 'string') return { ok: false, error: '无效的 token' };
   const rawUrl = typeof patch.url === 'string' && patch.url.trim() !== '' ? patch.url : ep.url;
-  const parsed = parseCustomEndpoint(rawUrl, explicitToken);
+  const ssh = patch.ssh === undefined ? ep.ssh : patch.ssh;
+  if (ep.ssh && !ssh && (typeof patch.url !== 'string' || !patch.url.trim())) return { ok: false, error: '请填写远程地址。' };
+  const parsed = ssh ? parseSsh(ssh, explicitToken) : parseCustomEndpoint(rawUrl, explicitToken);
   if (!parsed.ok) return { ok: false, error: parsed.error };
-  const originChanged = !sameEndpointOrigin(ep.url, parsed.url);
+  const originChanged = ep.ssh || parsed.ssh
+    ? JSON.stringify(ep.ssh) !== JSON.stringify(parsed.ssh)
+    : !sameEndpointOrigin(ep.url, parsed.url);
   if (originChanged && !tokenProvided && !parsed.token && (ep.token || ep.encryptedToken)) {
-    return { ok: false, error: '地址 origin 已变化，请重新输入 token 或明确清除 token' };
+    return { ok: false, error: '连接目标已更改，请重新输入 Token 或明确清除凭据。' };
   }
   if (parsed.token && !customTokenStorageAvailable()) return { ok: false, error: '当前系统无法安全保存认证 token' };
+  next.ssh = parsed.ssh || null;
+  next.sshLocalPort = next.ssh ? forwarding.sshLocalPort : null;
+  next.sshLocalPortManual = !!next.ssh && !!forwarding.sshLocalPortManual;
   next.url = parsed.url;
   if (tokenProvided || parsed.token) {
     next.token = parsed.token;
@@ -4407,7 +4359,7 @@ function editCustomEndpoint(ep, patch) {
     next.tokenError = ep.tokenError;
   }
   const index = appState.endpoints.indexOf(ep);
-  if (appState.endpoints.some((other) => other !== ep && other.kind === 'custom' && other.url === next.url)) {
+  if (appState.endpoints.some((other) => other !== ep && other.kind === 'custom' && sameCustomTarget(other, next))) {
     return { ok: false, error: '该地址已存在' };
   }
   appState.endpoints[index] = next;
@@ -4420,6 +4372,12 @@ function editCustomEndpoint(ep, patch) {
   // credential URL.
   ep._connectSequence = (ep._connectSequence || 0) + 1;
   next._connectSequence = ep._connectSequence;
+  if (ep.ssh) closeSshTunnel(ep);
+  next._sshController = null;
+  next._sshOpening = null;
+  next._remoteAuthPending = false;
+  next.sshReport = null;
+  next._checking = false;
   next._pendingConnect = null;
   next.tokenAuth = false;
   next.status = 'unknown';
@@ -4437,7 +4395,7 @@ function editCustomEndpoint(ep, patch) {
   if (appState.displayEndpoint === ep.id) {
     appState.url = null;
     appState.displayEndpoint = null;
-    enterPureView(`「${next.name}」设置已更新，点击「打开 DSH Web」重新连接`);
+    enterPureView(`「${next.name}」设置已更新，点击「在Pure中打开」重新连接`);
   }
   pushPureInfo();
   return { ok: true };
@@ -4447,20 +4405,32 @@ function stripTokenUrl(raw) {
   try { const parsed = new URL(raw); parsed.searchParams.delete('token'); return parsed.toString(); } catch { return raw || null; }
 }
 
-ipcMain.handle('pure:add-endpoint', (event, name, url, token) => {
+function sameCustomTarget(a, b) {
+  if (a.ssh || b.ssh) return JSON.stringify(a.ssh) === JSON.stringify(b.ssh);
+  return a.url === b.url;
+}
+
+ipcMain.handle('pure:ssh-aliases', event => isPureSender(event) ? readSshAliases() : []);
+
+ipcMain.handle('pure:add-endpoint', async (event, name, url, token, ssh, localPort) => {
   if (!isPureSender(event)) return { ok: false, error: 'unavailable' };
   const n = typeof name === 'string' ? name.trim().slice(0, 40) : '';
   if (n === '') return { ok: false, error: '请填写名称' };
-  const parsed = parseCustomEndpoint(url, token);
+  const parsed = ssh ? parseSsh(ssh, token) : parseCustomEndpoint(url, token);
   if (!parsed.ok) return { ok: false, error: parsed.error };
   if (parsed.token && !customTokenStorageAvailable()) return { ok: false, error: '当前系统无法安全保存认证 token' };
-  if (appState.endpoints.some((e) => e.kind === 'custom' && e.url === parsed.url)) {
+  const forwarding = parsed.ssh ? await selectSshPort(appState.endpoints, null, localPort) : null;
+  if (forwarding && !forwarding.ok) return forwarding;
+  if (appState.endpoints.some((e) => e.kind === 'custom' && sameCustomTarget(e, parsed))) {
     return { ok: false, error: '该地址已存在' };
   }
   const endpoint = {
-    id: 'ep-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+    id: 'ep-' + randomUUID(),
     kind: 'custom',
     name: n,
+    ssh: parsed.ssh || null,
+    sshLocalPort: forwarding?.sshLocalPort || null,
+    sshLocalPortManual: !!forwarding?.sshLocalPortManual,
     url: parsed.url,
     token: parsed.token,
     child: null,
@@ -4483,81 +4453,79 @@ ipcMain.handle('pure:add-endpoint', (event, name, url, token) => {
 /**
  * Edit an endpoint: name (all kinds), port + dsh executable (local),
  * port + manual dsh path (wsl), url (custom). A config change detaches the
- * endpoint's running state — 「打开 DSH Web」 reconnects with the new values.
+ * endpoint's running state — 「在Pure中打开」 reconnects with the new values.
  */
-ipcMain.handle('pure:edit-endpoint', (event, id, patch) => {
+ipcMain.handle('pure:edit-endpoint', async (event, id, patch) => {
   if (!isPureSender(event)) return { ok: false, error: 'unavailable' };
   const ep = getEndpoint(typeof id === 'string' ? id : '');
   if (!ep) return { ok: false, error: '端点不存在' };
+  if (ep._serviceAction || ep._stopping) return { ok: false, error: '服务操作进行中' };
   if (!patch || typeof patch !== 'object') return { ok: false, error: '无效的参数' };
-  if (ep.kind === 'custom') return editCustomEndpoint(ep, patch);
-  let changed = false;
-  const name = typeof patch.name === 'string' ? patch.name.trim().slice(0, 40) : '';
-  if (name !== '' && name !== ep.name) {
-    ep.name = name;
-    changed = true;
+  if (ep.kind === 'custom') {
+    const ssh = patch.ssh === undefined ? ep.ssh : patch.ssh;
+    if (!ssh) return editCustomEndpoint(ep, patch);
+    const forwarding = await selectSshPort(appState.endpoints, ep, patch.sshLocalPort);
+    if (!forwarding.ok) return forwarding;
+    if (getEndpoint(id) !== ep) return { ok: false, error: '连接已更改，请重试。' };
+    return editCustomEndpoint(ep, patch, forwarding);
   }
-  if (typeof patch.url === 'string' && patch.url.trim() !== '') {
-    const u = normalizeEndpointUrl(patch.url);
-    const current = ep.kind === 'custom' ? ep.url || '' : ep.urlOverride || '';
-    if (u !== current) {
-      let parsed;
+  if (ep._pendingConnect) return { ok: false, error: '正在连接，请稍后再保存。' };
+  const changes = {};
+  if (typeof patch.name === 'string' && patch.name.trim()) changes.name = patch.name.trim().slice(0, 40);
+  if (typeof patch.url === 'string') {
+    const url = patch.url.trim() ? normalizeEndpointUrl(patch.url) : null;
+    if (url) {
       try {
-        parsed = new URL(u);
+        const parsed = new URL(url);
+        if (!['http:', 'https:'].includes(parsed.protocol)) return { ok: false, error: '仅支持 http / https 地址' };
       } catch {
-        return { ok: false, error: '地址格式不正确（如：192.168.1.10:3080）' };
+        return { ok: false, error: '地址格式不正确，请输入有效的 DSH Web 地址。' };
       }
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return { ok: false, error: '仅支持 http / https 地址' };
-      }
-      if (ep.kind === 'custom') ep.url = u;
-      else ep.urlOverride = u;
-      changed = true;
     }
-  } else if (ep.kind === 'local' || ep.kind === 'wsl') {
-    if (ep.urlOverride !== null) {
-      ep.urlOverride = null; // empty address = back to auto-derivation
-      changed = true;
-    }
+    changes.urlOverride = url;
   }
-  if (ep.kind !== 'custom') {
-    const pRaw = typeof patch.port === 'string' ? patch.port.trim() : patch.port;
-    if (pRaw !== '' && pRaw !== null && pRaw !== undefined) {
-      const p = Number(pRaw);
-      if (Number.isInteger(p) && p >= 0 && p <= 65535 && p !== ep.port) {
-        ep.port = p;
-        changed = true;
-      }
+  if (patch.port != null) {
+    const port = Number(patch.port);
+    if (!String(patch.port).trim() || !Number.isInteger(port) || port < 0 || port > 65535) {
+      return { ok: false, error: '端口必须是 0 到 65535 之间的整数。' };
     }
-    const d = typeof patch.dsh === 'string' ? patch.dsh.trim() : '';
-    if (ep.kind === 'local') {
-      if (d !== '' && d !== ep.dshBin) {
-        ep.dshBin = d;
-        changed = true;
-      }
-    } else {
-      const ov = d !== '' ? d : null;
-      if (ov !== (ep.dshOverride || null)) {
-        ep.dshOverride = ov;
-        changed = true;
-        if (ov !== null) {
-          // A manual path clears the "dsh not installed" error immediately.
-          if (ep.status === 'error') {
-            ep.status = 'unknown';
-            ep.detail = '';
-          }
-        }
-      }
+    if (port && port !== ep.port && appState.endpoints.some(other => other.ssh && other.sshLocalPort === port)) {
+      return { ok: false, error: '该端口已分配给 SSH 隧道，请选择其他端口。' };
     }
+    changes.port = port;
   }
-  if (!changed) return { ok: true };
-  // Config changed: detach the endpoint's running state.
+  if (typeof patch.dsh === 'string') {
+    const dsh = patch.dsh.trim();
+    if (ep.kind === 'local') changes.dshBin = dsh || appState.cfg?.dshBin || 'dsh';
+    else changes.dshOverride = dsh || null;
+  }
+  const keys = Object.keys(changes).filter(key => changes[key] !== ep[key]);
+  if (!keys.length) return { ok: true };
+  const previous = Object.fromEntries(keys.map(key => [key, ep[key]]));
+  Object.assign(ep, changes);
+  if (!persistEndpoints()) {
+    Object.assign(ep, previous);
+    return { ok: false, error: '无法保存连接设置。' };
+  }
+  if (keys.every(key => key === 'name')) {
+    pushPureInfo();
+    return { ok: true };
+  }
+  // Discard probes for the previous address and any cached Windows executable.
+  ep._probeGeneration = (ep._probeGeneration || 0) + 1;
+  ep._checking = false;
+  if (keys.includes('dshBin')) {
+    windowsProbeSeq++;
+    ep.windows = null;
+    ep._windowsDetecting = false;
+  }
   if (ep.child !== null) {
     killChild(ep.child);
     ep.child = null;
     ep.childAlive = false;
   }
-  if (ep.kind !== 'custom') { ep.url = null; ep.authUrl = null; }
+  ep.url = null;
+  ep.authUrl = null;
   ep.status = 'unknown';
   ep.detail = '';
   if (appState.displayEndpoint === ep.id) {
@@ -4565,21 +4533,56 @@ ipcMain.handle('pure:edit-endpoint', (event, id, patch) => {
     appState.childAlive = false;
     appState.url = null;
     appState.displayEndpoint = null;
-    enterPureView(`「${ep.name}」设置已更新，点击「打开 DSH Web」重新连接`);
+    enterPureView(`「${ep.name}」设置已更新，点击「在Pure中打开」重新连接`);
   }
-  persistEndpoints();
   pushPureInfo();
   return { ok: true };
 });
 
-ipcMain.handle('pure:open-endpoint-browser', (event, id) => {
+// A successful background probe can mark a local/WSL server online
+// before its first in-app visit has populated ep.url.
+function endpointBrowserUrl(ep) {
+  const runtime = pageEndpointRuntimeUrl(ep);
+  if (runtime || ep.kind === 'custom') return runtime;
+  if (ep.urlOverride) return ep.urlOverride;
+  return ep.status === 'online' && ep.port > 0 ? `http://127.0.0.1:${ep.port}/` : null;
+}
+
+ipcMain.handle('pure:open-endpoint-browser', async (event, id) => {
   if (!isPureSender(event)) return { ok: false, error: 'unavailable' };
   const ep = getEndpoint(typeof id === 'string' ? id : '');
   if (!ep) return { ok: false, error: '端点不存在' };
-  const target = ep.kind === 'custom' ? customRuntimeUrl(ep) : (pageEndpointRuntimeUrl(ep) || ep.urlOverride);
+  if (ep.ssh) {
+    if (ep.tokenError) return { ok: false, error: '请重新输入 DSH Token。' };
+    try {
+      await ensureSshTunnel(ep);
+      const address = customRuntimeUrl(ep);
+      const status = address && await probeEndpointUrl(ep, address);
+      if (getEndpoint(id) !== ep || customRuntimeUrl(ep) !== address) return { ok: false, error: '连接已更改。' };
+      if (status !== 'harness') {
+        closeSshTunnel(ep);
+        ep.status = 'error';
+        ep.detail = status === 'auth_required' ? '远端 DSH Web 需要有效的 Token。' : '请检查远端 DSH Web 端口和 Token。';
+        pushPureInfo();
+        return { ok: false, error: ep.detail };
+      }
+      ep.status = 'online';
+      ep.wasOnline = true;
+      ep.detail = '';
+      pushPureInfo();
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+  const target = endpointBrowserUrl(ep);
   if (!target) return { ok: false, error: '端点尚未连接' };
-  openExternalSafely(target);
-  return { ok: true };
+  try {
+    if (!['http:', 'https:'].includes(new URL(target).protocol)) return { ok: false, error: '仅支持 HTTP 或 HTTPS 地址' };
+    await shell.openExternal(target);
+    return { ok: true };
+  } catch {
+    return { ok: false, error: '无法在浏览器中打开该连接。' };
+  }
 });
 
 /**
@@ -4588,7 +4591,7 @@ ipcMain.handle('pure:open-endpoint-browser', (event, id) => {
  */
 ipcMain.on('pure:reset-endpoint', (_event, id) => {
   const ep = getEndpoint(typeof id === 'string' ? id : '');
-  if (!ep || ep.kind === 'custom') return; // view-only endpoints have no defaults
+  if (!ep || ep.kind === 'custom' || ep._serviceAction || ep._stopping) return;
   const cfg = appState.cfg || {};
   if (ep.kind === 'local') {
     ep.name = defaultLocalName();
@@ -4615,72 +4618,76 @@ ipcMain.on('pure:reset-endpoint', (_event, id) => {
     appState.childAlive = false;
     appState.url = null;
     appState.displayEndpoint = null;
-    enterPureView(`「${ep.name}」已重置，点击「打开 DSH Web」重新连接`);
+    enterPureView(`「${ep.name}」已重置，点击「在Pure中打开」重新连接`);
   }
   persistEndpoints();
   pushPureInfo();
   if (ep.kind === 'wsl') {
     // Reset = back to defaults; immediately re-resolve + connect so the
-    // endpoint comes back online without another manual 「打开 DSH Web」 click.
+    // endpoint comes back online without another manual 「在Pure中打开」 click.
     detectWslEndpoint('manual')
       .then(() => connectEndpoint('wsl'))
       .catch(() => {});
   }
 });
 
-/**
- * One-shot status probe for an endpoint (used right after 保存 its settings):
- * updates the status dot without connecting or switching the view. local /
- * WSL probe the address their CURRENT settings derive to (port + override);
- * custom probes its URL.
- */
+// A settings refresh only sends HTTP probes. It must never resolve a server,
+// launch a process, change the selected endpoint or navigate a web view.
 async function probeEndpointOnce(ep) {
-  let target = null;
-  if (ep.kind === 'custom') {
-    target = customRuntimeUrl(ep);
-  } else if (ep.urlOverride) {
-    target = ep.urlOverride;
-  } else if (ep.authUrl || ep.url) {
-    target = ep.authUrl || ep.url;
-  } else {
-    target = `http://127.0.0.1:${ep.port}`;
+  if (ep._pendingConnect || ep._stopping || ep._serviceAction || ep._sshOpening) return;
+  if (ep.ssh && !ep.url) return; // Only an explicit open may initiate SSH.
+  const generation = ep._probeGeneration = (ep._probeGeneration || 0) + 1;
+  const sequence = ep._connectSequence;
+  const target = pageEndpointRuntimeUrl(ep) || ep.urlOverride ||
+    (ep.kind !== 'custom' && ep.port > 0 ? `http://127.0.0.1:${ep.port}` : null);
+  ep._checking = true;
+  try {
+    const status = target ? await probeEndpointUrl(ep, target).catch(() => 'error') : 'free';
+    if (getEndpoint(ep.id) !== ep || generation !== ep._probeGeneration ||
+        sequence !== ep._connectSequence || ep._serviceAction || ep._stopping) return;
+    if (status === 'harness') {
+      ep.status = 'online';
+      ep.wasOnline = true;
+      ep.detail = '';
+    } else {
+      ep.status = ep.wasOnline ? 'offline' : 'unknown';
+      ep.detail = status === 'auth_required' ? '此连接需要认证，请在 Pure 中打开并完成认证。'
+        : status === 'free' ? '服务未运行' : '未能连接到 DSH 服务';
+    }
+  } finally {
+    if (generation === ep._probeGeneration) {
+      ep._checking = false;
+      pushPureInfo();
+      setStatus({});
+    }
   }
-  if (!target) return;
-  ep.status = 'starting';
-  pushPureInfo();
-  const st = await probeEndpointUrl(ep, target);
-  if (st === 'harness') {
-    ep.status = 'online';
-    ep.wasOnline = true;
-    ep.detail = '';
-  } else {
-    // 红（offline）仅用于"曾经连上过、现在没了"；从未连上过保持灰。
-    ep.status = ep.wasOnline ? 'offline' : 'unknown';
-    ep.detail =
-      st === 'free'
-        ? ep.kind === 'custom'
-          ? '远端 dsh web 未运行'
-          : 'dsh web 未运行（本端不会自动启动）'
-        : ep.kind === 'custom'
-          ? '地址可达，但不是 dsh web（远端需以 --trusted-host 声明本端主机）'
-          : '该地址已被其他服务占用';
-  }
-  pushPureInfo();
-  setStatus({});
 }
 
-ipcMain.on('pure:probe-endpoint', (_event, id) => {
-  const ep = getEndpoint(typeof id === 'string' ? id : '');
-  if (!ep || ep.kind === 'custom' ? false : !ep) return;
-  probeEndpointOnce(ep).catch(() => {});
+ipcMain.on('pure:probe-endpoint', (event, id) => {
+  if (!isPureSender(event)) return;
+  const endpoints = id === null ? appState.endpoints : [getEndpoint(id)];
+  for (const ep of endpoints) {
+    if (ep) probeEndpointOnce(ep).catch(() => {});
+  }
+  pushPureInfo();
 });
 
 /** Remove a custom endpoint (local / WSL entries are permanent). */
-ipcMain.on('pure:remove-endpoint', (_event, id) => {
+ipcMain.on('pure:remove-endpoint', (event, id) => {
+  if (!isPureSender(event)) return;
   const ep = getEndpoint(typeof id === 'string' ? id : '');
   if (ep === null || ep.kind !== 'custom') return;
-  appState.endpoints = appState.endpoints.filter((e) => e.id !== ep.id);
-  persistEndpoints();
+  const previous = appState.endpoints;
+  appState.endpoints = previous.filter(e => e !== ep);
+  if (!persistEndpoints()) {
+    appState.endpoints = previous;
+    return;
+  }
+  if (startupPagePreference === ep.id) {
+    startupPagePreference = 'pure';
+    saveStartupPagePreference('pure');
+  }
+  if (ep.ssh) closeSshTunnel(ep);
   if (appState.activeEndpoint === ep.id) appState.activeEndpoint = 'local';
   // A removed endpoint may still be what the window shows (a remote server we
   // cannot stop) — keep the session, just retarget the selector.
@@ -4834,8 +4841,7 @@ async function confirmStopReusedWindows(ep, sequence, expectedPage, action = 'st
 }
 
 /** Close only a child the shell owns, or a Windows recovery PID re-verified now. */
-async function stopCurrentPageServer() {
-  const ep = currentPageEndpoint();
+async function stopCurrentPageServer(ep = currentPageEndpoint(), action = 'stop') {
   if (!canSafelyOperatePageServer(ep)) return false;
   const generation = (ep._serverActionSequence || 0) + 1;
   ep._serverActionSequence = generation;
@@ -4849,7 +4855,7 @@ async function stopCurrentPageServer() {
       requested = await forceKillPidAsync(ep.child.pid);
     } else if (ep.kind === 'local') {
       if (isReusedWindowsAuthEndpoint(ep)) {
-        const result = await confirmStopReusedWindows(ep, sequence, ep.id, 'stop');
+        const result = await confirmStopReusedWindows(ep, sequence, appState.currentPage, action);
         if (result.cancelled) { refreshDshMenu(); setStatus({}); return false; }
         requested = result.ok;
       } else {
@@ -4890,10 +4896,12 @@ async function stopCurrentPageServer() {
     ep.wasOnline = true;
     ep.detail = 'DSH 服务已关闭；可手动重新连接。';
     ep._stopping = false;
-    if (currentPageEndpoint() === ep) {
+    if (appState.displayEndpoint === ep.id) {
       appState.url = null;
       appState.child = null;
       appState.childAlive = false;
+    }
+    if (currentPageEndpoint() === ep) {
       appState.displayEndpoint = ep.id;
       appState.view = 'web';
       loadWeb(ep.kind === 'wsl' ? wslRouterUrl(ep) : routerUrl(ep.id, 'offline', ep.name));
@@ -4905,6 +4913,47 @@ async function stopCurrentPageServer() {
     return true;
   } finally {
     if (ep._serverActionSequence === generation && ep._connectSequence === sequence && ep.status !== 'offline') ep._stopping = false;
+  }
+}
+
+// Settings actions never navigate the user's active view or start a remote service.
+async function manageEndpointService(ep, action) {
+  if (!ep || ep.kind === 'custom' || !['start', 'stop', 'restart'].includes(action)) {
+    return { ok: false, error: '此连接不支持服务管理。' };
+  }
+  if (restarting || ep._checking || ep._pendingConnect || ep._serviceAction || ep._stopping || ep.status === 'starting') {
+    return { ok: false, error: '正在处理此连接，请稍后重试。' };
+  }
+  if (action === 'start' && (ep.childAlive || ep.status === 'online')) {
+    return { ok: false, error: '服务已在运行。' };
+  }
+  if (action !== 'start' && !canSafelyOperatePageServer(ep)) {
+    return { ok: false, error: '请在启动服务的终端中管理此连接。' };
+  }
+  ep._serviceAction = action;
+  ep._probeGeneration = (ep._probeGeneration || 0) + 1;
+  pushPureInfo();
+  try {
+    if (action !== 'start') {
+      const stopped = await stopCurrentPageServer(ep, action);
+      if (!stopped) return { ok: false, error: ep.status === 'error' ? ep.detail : '已取消操作。' };
+      if (action === 'stop') return { ok: true };
+    }
+    if (ep.kind === 'wsl') await detectWslEndpoint('auto');
+    const result = ep.kind === 'wsl'
+      ? await resolveWslServer(appState.cfg, ep)
+      : await resolveServerFor(appState.cfg, ep);
+    recordEndpointConnection(ep, result);
+    ep._reloadAfterStart = true;
+    return { ok: true };
+  } catch (err) {
+    ep.status = 'error';
+    ep.detail = redactTokenUrls(err.message || '服务操作失败。');
+    return { ok: false, error: ep.detail };
+  } finally {
+    ep._serviceAction = null;
+    refreshDshMenu();
+    setStatus({});
   }
 }
 
@@ -5124,12 +5173,14 @@ function fatal(message) {
 function bindChildExit(child, ep) {
   child.on('exit', (code, signal) => {
     // Ignore exits caused by us quitting or by a restart (intentional kill).
-    if (quitting || restarting || ep._stopping) return;
+    if (quitting || restarting || ep._stopping || ep.child !== child) return;
     if (process.platform === 'win32' && ep.kind === 'local') clearWindowsRecovery();
     const why = code !== null ? `code ${code}` : `signal ${signal}`;
     ep.child = null;
     ep.childAlive = false;
     if (ep.kind !== 'custom') { ep.url = null; ep.authUrl = null; }
+    ep.status = 'offline';
+    ep.detail = `dsh web 已退出（${why}）`;
     // The endpoint we are SHOWING died → stay ON this page with its 已断开
     // component (the user retries / restarts from there); only a background
     // endpoint dying updates its dot. A background endpoint dying only
@@ -5138,8 +5189,6 @@ function bindChildExit(child, ep) {
       appState.child = null;
       appState.childAlive = false;
       appState.url = null;
-      ep.status = 'offline';
-      ep.detail = `dsh web 已退出（${why}）`;
       layout();
       const v = appState.views[ep.id];
       if (v && !v.webContents.isDestroyed()) {
@@ -5147,9 +5196,8 @@ function bindChildExit(child, ep) {
         else v.webContents.loadURL(routerUrl(ep.id, 'offline', ep.name));
       }
       setStatus({ reason: `「${ep.name}」的 dsh web 已退出（${why}）` });
-    } else {
-      pushPureInfo();
     }
+    pushPureInfo();
   });
 }
 
@@ -5182,10 +5230,9 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     app.setAppUserModelId('com.deepseek-ai.dsh-desktop-pure');
     appState.cfg = resolveConfig();
-    startupPagePreference = loadStartupPagePreference();
     nativeTheme.themeSource = loadTheme(); // default: follow the system
     appState.layout = loadLayout(); // default: full-window
     nativeTheme.on('updated', () => {
@@ -5197,7 +5244,8 @@ if (!app.requestSingleInstanceLock()) {
     createTray();
     // Multi-endpoint DSH Web: local (always) + WSL (Windows) + user-added
     // remote servers; a light 5 s probe keeps the tab-bar dots fresh.
-    initEndpoints(appState.cfg.urlOverride);
+    await initEndpoints(appState.cfg.urlOverride);
+    startupPagePreference = loadStartupPagePreference();
     main();
     setInterval(() => {
       tickEndpoints().catch(() => {});
@@ -5219,6 +5267,7 @@ app.on('before-quit', () => {
   if (killRecovery) stopWindowsRecoveryOnQuit();
   // Kill every endpoint child we spawned (local and WSL alike).
   for (const ep of appState.endpoints) {
+    if (ep.ssh) closeSshTunnel(ep);
     if (ep.child !== null && (killAll || shutdownKillSelection.has(ep.id))) killChild(ep.child);
   }
   // Destroy all endpoint views.

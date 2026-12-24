@@ -8,15 +8,33 @@
  */
 
 const { spawn, spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 
 const PROBE_TIMEOUT_MS = 2_000;
 const PROBE_BODY_LIMIT_BYTES = 256 * 1024;
 const AUTH_BODY_LIMIT_BYTES = 256;
+const LOGIN_PAGE_LIMIT_BYTES = 64 * 1024;
 const GRACE_REPROBES = 3;
 const GRACE_INTERVAL_MS = 1_000;
 // This is deliberately an exact compatibility signature, not a generic 401.
 // A different protected service must remain a port conflict.
 const DSH_AUTH_REQUIRED_BODY = 'dsh web authentication required; reopen the URL printed by dsh web.';
+
+async function dshLoginKind(response) {
+  // 0.3+ returns an HTML login page at the bare root. An invalid token
+  // still returns the legacy plain-text response. Never run the page here.
+  const html = /^text\/html\b/i.test(response.headers.get('content-type') || '');
+  const body = await readBodyLimited(response, html ? LOGIN_PAGE_LIMIT_BYTES : AUTH_BODY_LIMIT_BYTES);
+  if (body.replace(/[\r\n]+$/, '') === DSH_AUTH_REQUIRED_BODY) return 'text';
+  if (!html || !body.includes('<section id="auth-card"')) return null;
+  const form = body.includes('<form id="token-form" action="./" method="get"') &&
+    body.includes('<input id="token" type="password" name="token"');
+  const pairing = body.includes('<dsh-device-pairing>') && body.includes('src="./pairing/client.js"');
+  // DSH can disable either login method independently. Check additional
+  // shell markers before accepting a page with only one of the two.
+  const shell = body.includes('id="qr-pending"') && body.includes('id="pending-status"');
+  return (form && pairing) || (shell && (form || pairing)) ? 'page' : null;
+}
 
 /**
  * Structural markers of a DeepSeek Harness page. These are load-bearing parts
@@ -74,13 +92,14 @@ async function probe(url, options) {
   try {
     const controller = new AbortController();
     timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-    const response = await fetch(url, { signal: controller.signal, redirect: 'follow' });
+    const response = await fetch(url, { signal: controller.signal, redirect: options?.noRedirect ? 'manual' : 'follow' });
     if (!response.ok) {
-      // DSH 0.1.2-rc.1 terminates this text line with LF. Remove only terminal
-      // CR/LF bytes: spaces or any other body difference must still be busy.
-      const errorBody = response.status === 401 ? await readBodyLimited(response, AUTH_BODY_LIMIT_BYTES) : '';
-      if (response.status === 401 && errorBody.replace(/[\r\n]+$/, '') === DSH_AUTH_REQUIRED_BODY) {
-        return 'auth_required';
+      if (response.status === 401) {
+        const login = await dshLoginKind(response);
+        // An interactive Web login is a reachable endpoint, even though
+        // the background HTTP client has no browser session cookie.
+        if (login === 'page' && options?.allowLoginPage) return 'harness';
+        if (login) return 'auth_required';
       }
       return 'busy';
     }
@@ -112,14 +131,12 @@ async function probe(url, options) {
   }
 }
 
-/**
- * Verify the authenticated URL printed by a harness child we just spawned.
- * dsh 0.1.2-rc.1 answers that URL with a 303 which installs a session cookie
- * before redirecting to its own root.  Fetch has no cookie jar, so following
- * that redirect reaches a 401 even though the server is ready.  This probe
- * intentionally accepts only that exact handshake shape.  It is never used
- * for discovering/reusing an existing listener.
- */
+// DSH 0.3 records a new browser login on each fresh exchange. Reuse a
+// short-lived probe cookie for renewals, never Electron's user session.
+// Key by the complete URL (including token) without retaining plaintext URLs.
+const probeCookies = new Map();
+
+// Fetch has no cookie jar. Inspect the handoff without following the 303.
 async function probeSpawnedTokenUrl(url) {
   let tokenUrl;
   try {
@@ -127,16 +144,23 @@ async function probeSpawnedTokenUrl(url) {
   } catch {
     return 'busy';
   }
-  if (!tokenUrl.searchParams.has('token')) return 'busy';
+  if (!tokenUrl.searchParams.get('token') || tokenUrl.searchParams.getAll('token').length !== 1) return 'busy';
+  const key = createHash('sha256').update(tokenUrl.href).digest('hex');
+  const previous = probeCookies.get(key);
+  const headers = previous ? { cookie: previous.cookie } : {};
   let timer;
   try {
     const controller = new AbortController();
     timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-    const response = await fetch(tokenUrl, { signal: controller.signal, redirect: 'manual' });
-    if (response.status === 200) return 'harness';
+    const response = await fetch(tokenUrl, { headers, signal: controller.signal, redirect: 'manual' });
+    if (response.status === 200) {
+      const html = await readBodyLimited(response, PROBE_BODY_LIMIT_BYTES);
+      return HARNESS_MARKERS.some(marker => html.includes(marker)) ? 'harness' : 'busy';
+    }
     if (response.status === 401) {
-      const errorBody = await readBodyLimited(response, AUTH_BODY_LIMIT_BYTES);
-      if (errorBody.replace(/[\r\n]+$/, '') === DSH_AUTH_REQUIRED_BODY) return 'auth_required';
+      clearTimeout(previous?.timer);
+      probeCookies.delete(key);
+      if (await dshLoginKind(response)) return 'auth_required';
     }
     // 303 is the documented/observed POST-to-GET-style session handoff.  Do
     // not also accept 302/307/308: doing so broadens a security-sensitive
@@ -145,9 +169,26 @@ async function probeSpawnedTokenUrl(url) {
     const location = response.headers.get('location');
     if (!location) return 'busy';
     const destination = new URL(location, tokenUrl);
-    return destination.origin === tokenUrl.origin && destination.pathname === '/' && !destination.search
-      ? 'harness'
-      : 'busy';
+    // --public-url may advertise a reverse proxy prefix. DSH redirects to
+    // "./", so allow only the original directory or the legacy origin root.
+    if (destination.origin !== tokenUrl.origin || destination.search || destination.hash ||
+        destination.username || destination.password ||
+        (destination.pathname !== '/' && destination.pathname !== tokenUrl.pathname)) return 'busy';
+    const cookie = response.headers.get('set-cookie').split(';', 1)[0];
+    if (/^dsh-auth-[\w-]+=[\w.-]+$/.test(cookie) && cookie.length <= 4096 &&
+        (tokenUrl.protocol === 'https:' || !/;\s*secure\b/i.test(response.headers.get('set-cookie')))) {
+      clearTimeout(probeCookies.get(key)?.timer);
+      probeCookies.delete(key);
+      if (probeCookies.size >= 32) {
+        const oldest = probeCookies.keys().next().value;
+        clearTimeout(probeCookies.get(oldest).timer);
+        probeCookies.delete(oldest);
+      }
+      const timer = setTimeout(() => probeCookies.delete(key), 60000);
+      timer.unref();
+      probeCookies.set(key, { cookie, timer });
+    }
+    return 'harness';
   } catch {
     return 'unavailable';
   } finally {

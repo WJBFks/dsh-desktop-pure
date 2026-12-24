@@ -45,7 +45,7 @@ contextBridge.exposeInMainWorld('dshPure', {
     });
   },
   setStartupPage(page) {
-    return ipcRenderer.invoke('pure:set-startup-page', page === 'local' || page === 'wsl' ? page : 'pure');
+    return ipcRenderer.invoke('pure:set-startup-page', typeof page === 'string' ? page : null);
   },
   chooseStartupPage(page) {
     return ipcRenderer.invoke('pure:choose-startup-page', page === 'local' || page === 'wsl' ? page : null);
@@ -64,8 +64,7 @@ contextBridge.exposeInMainWorld('dshPure', {
   setLayout(mode) {
     ipcRenderer.send('pure:set-layout', String(mode));
   },
-  // "Open DSH Web": reveal the web view (preserve session) or connect it.
-  // Optional id = which endpoint; defaults to the one the Pure page selected.
+  // Open the selected endpoint in its own Pure web view.
   openWeb(id) {
     ipcRenderer.send('pure:open-web', typeof id === 'string' ? id : '');
   },
@@ -74,8 +73,14 @@ contextBridge.exposeInMainWorld('dshPure', {
     ipcRenderer.send('pure:select-endpoint', String(id));
   },
   // Add a custom remote endpoint (awaitable: resolves { ok, error? }).
-  addEndpoint(name, url, token) {
-    return ipcRenderer.invoke('pure:add-endpoint', String(name), String(url), typeof token === 'string' ? token : undefined);
+  disconnectSsh(id) {
+    ipcRenderer.send('pure:disconnect-ssh', String(id));
+  },
+  getSshAliases() {
+    return ipcRenderer.invoke('pure:ssh-aliases');
+  },
+  addEndpoint(name, url, token, ssh, localPort) {
+    return ipcRenderer.invoke('pure:add-endpoint', String(name), String(url), typeof token === 'string' ? token : undefined, ssh, localPort);
   },
   // Remove a custom endpoint (local / WSL are permanent).
   removeEndpoint(id) {
@@ -89,7 +94,10 @@ contextBridge.exposeInMainWorld('dshPure', {
   resetEndpoint(id) {
     ipcRenderer.send('pure:reset-endpoint', String(id));
   },
-  // Probe a custom endpoint immediately (fire-and-forget; the push follows).
+  // A null ID requests an HTTP-only refresh of every endpoint.
+  probeAllEndpoints() {
+    ipcRenderer.send('pure:probe-endpoint', null);
+  },
   probeEndpoint(id) {
     ipcRenderer.send('pure:probe-endpoint', String(id));
   },
@@ -100,9 +108,8 @@ contextBridge.exposeInMainWorld('dshPure', {
   openEndpointBrowser(id) {
     return ipcRenderer.invoke('pure:open-endpoint-browser', String(id));
   },
-  // "Restart dsh server" from the Pure page (given id, or the displayed one).
-  restartServer(id) {
-    ipcRenderer.send('pure:restart', typeof id === 'string' ? id : '');
+  manageService(id, action) {
+    return ipcRenderer.invoke('pure:manage-service', String(id), String(action));
   },
   // Live state push (view / theme / layout / server went online or offline).
   subscribe(callback) {

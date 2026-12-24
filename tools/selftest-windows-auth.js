@@ -191,7 +191,7 @@ async function handlerCases() {
     askShellConfirm: async () => 0, pushWindowsStatus: () => {}, detectWindowsEndpoint: () => Promise.resolve()
   });
   vm.runInContext([
-    extract('resolveServerFor'), extract('connectEndpoint'), extract('isCurrentEndpointAttempt'), extract('connectEndpointAttempt'),
+    extract('resolveServerFor'), extract('connectEndpoint'), extract('isCurrentEndpointAttempt'), extract('connectEndpointAttempt'), extract('recordEndpointConnection'),
     extract('startFreshWindowsLocal'), extractHandle('router:windows-force-start')
   ].join('\n'), freshContext);
   assert.equal((await freshHandler({})).ok, true);
@@ -231,15 +231,26 @@ async function handlerCases() {
   assert.equal(ep.authUrl, null, 'failed handshake retains no input credential');
 
   let opened = '';
+  const endpoints = [
+    { id: 'local', kind: 'local', url: 'http://127.0.0.1:3080/', authUrl: 'http://127.0.0.1:3080/?token=secret' },
+    { id: 'wsl', kind: 'wsl', status: 'online', port: 13080 },
+    { id: 'remote', kind: 'custom', url: 'https://example.test/remote', token: 'fixture' }
+  ];
+  const urls = load(['pageEndpointRuntimeUrl', 'customRuntimeUrl', 'endpointBrowserUrl'], {});
   const browser = registeredHandle('pure:open-endpoint-browser', {
     isPureSender: () => true,
-    getEndpoint: () => ({ id: 'local', kind: 'local', url: 'http://127.0.0.1:3080/', authUrl: 'http://127.0.0.1:3080/?token=secret' }),
-    pageEndpointRuntimeUrl: (endpoint) => endpoint.authUrl,
-    customRuntimeUrl: () => null,
-    openExternalSafely: (url) => { opened = url; }
+    getEndpoint: id => endpoints.find(ep => ep.id === id),
+    endpointBrowserUrl: urls.endpointBrowserUrl,
+    shell: { openExternal: async url => { opened = url; } }
   });
   assert.equal((await browser.handler({}, 'local')).ok, true);
-  assert.equal(opened.includes('token=secret'), true, 'explicit browser action uses the in-memory authenticated URL');
+  assert.equal(opened, endpoints[0].authUrl, 'explicit browser action uses the in-memory authenticated URL');
+  assert.equal((await browser.handler({}, 'wsl')).ok, true);
+  assert.equal(opened, 'http://127.0.0.1:13080/', 'a probed WSL server uses its own port');
+  assert.equal((await browser.handler({}, 'remote')).ok, true);
+  assert.equal(opened, 'https://example.test/remote?token=fixture');
+  assert.equal((await browser.handler({}, 'missing')).ok, false);
+  assert.equal(opened, 'https://example.test/remote?token=fixture', 'no fallback to another endpoint');
 
   const titleEp = { id: 'local', name: 'Windows', kind: 'local', status: 'online', childAlive: false,
     url: 'http://127.0.0.1:3080/', authUrl: 'http://127.0.0.1:3080/?token=secret' };

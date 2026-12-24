@@ -129,9 +129,72 @@ async function tcpCloseConfirmation() {
   }
 }
 
-Promise.all([stopCases(), tcpCloseConfirmation()]).then(() => {
+async function settingsCases() {
+  const host = { ...local, authUrl: local.url + '?token=fixture' };
+  const guest = { ...wsl, port: 13080, url: null, status: 'unknown' };
+  const remote = { ...custom, token: 'remote' };
+  const appState = { cfg: {}, view: 'pure', currentPage: 'pure', activeEndpoint: 'wsl',
+    displayEndpoint: 'local', url: host.authUrl, endpoints: [host, guest, remote] };
+  const calls = [];
+  const ctx = load([
+    'getEndpoint', 'currentPageEndpoint', 'pageEndpointRuntimeUrl', 'customRuntimeUrl', 'stripTokenUrl',
+    'probeEndpointOnce', 'stopCurrentPageServer', 'manageEndpointService', 'canSafelyOperatePageServer',
+    'recordEndpointConnection', 'connectEndpointAttempt', 'isCurrentEndpointAttempt', 'showWebOnly'
+  ], {
+    appState, restarting: false, webView: null, isReusedWindowsAuthEndpoint: () => false,
+    probeEndpointUrl: async (ep, url) => { calls.push(['probe', url]); return ep === guest ? 'free' : 'harness'; },
+    pushPureInfo() {}, setStatus() {}, refreshDshMenu() {}, layout() {}, bindChildExit() {},
+    detectWslEndpoint: async () => calls.push(['detect']),
+    resolveWslServer: async () => {
+      calls.push(['spawn']);
+      return { url: wsl.url + '?token=wsl', child: { pid: 88 } };
+    },
+    forceKillPidAsync: async pid => { calls.push(['stop', pid]); return true; },
+    clearWindowsRecoveryIfMatches() {}, waitForEndpointPortFree: async () => true,
+    redactTokenUrls: s => s, hideStartupOverlay() {}, getEndpointView() {},
+    loadWeb: url => calls.push(['load', url])
+  });
+  await Promise.all(appState.endpoints.map(ep => ctx.probeEndpointOnce(ep)));
+  assert.deepEqual(calls, [['probe', host.authUrl], ['probe', 'http://127.0.0.1:13080'], ['probe', remote.url + '?token=remote']]);
+  assert.equal(host.status, 'online');
+  assert.equal(guest.status, 'unknown');
+  assert.equal(remote.status, 'online');
+  assert.equal((await ctx.manageEndpointService(remote, 'start')).ok, false);
+  const starting = ctx.manageEndpointService(guest, 'start');
+  assert.equal((await ctx.manageEndpointService(guest, 'start')).ok, false);
+  assert.equal((await starting).ok, true);
+  assert.equal(guest.url, wsl.url);
+  assert.equal(guest.authUrl, wsl.url + '?token=wsl');
+  assert.equal((await ctx.manageEndpointService(guest, 'restart')).ok, true);
+  assert.equal((await ctx.manageEndpointService(guest, 'stop')).ok, true);
+  assert.deepEqual(calls.slice(3), [['detect'], ['spawn'], ['stop', 88], ['detect'], ['spawn'], ['stop', 88]]);
+  assert.equal(guest.status, 'offline');
+  assert.equal(appState.view, 'pure');
+  assert.equal(appState.currentPage, 'pure');
+  assert.equal(appState.url, host.authUrl, 'controls must not affect a different displayed endpoint');
+  assert.equal(host.childAlive, true);
+
+  let finish;
+  ctx.probeEndpointUrl = () => new Promise(resolve => { finish = resolve; });
+  const oldProbe = ctx.probeEndpointOnce(guest);
+  ctx.probeEndpointUrl = async () => 'free';
+  await ctx.probeEndpointOnce(guest);
+  finish('harness');
+  await oldProbe;
+  assert.equal(guest.status, 'offline', 'an older probe cannot overwrite a newer result');
+
+  // Even on one host, the selected endpoint has its own path, token and view.
+  remote.url = host.url + 'remote';
+  ctx.probeEndpointUrl = async () => 'harness';
+  await ctx.connectEndpointAttempt(remote.id);
+  assert.equal(appState.currentPage, remote.id);
+  assert.equal(appState.displayEndpoint, remote.id);
+  assert.deepEqual(calls.at(-1), ['load', remote.url + '?token=remote']);
+}
+
+Promise.all([stopCases(), tcpCloseConfirmation(), settingsCases()]).then(() => {
   assert.match(source, /function isMenuSender[\s\S]{0,500}menu\.html/);
-  assert.match(source, /ipcMain\.on\('menu:action', \(event, id\) => \{\s*if \(!isMenuSender\(event\)\) return;/);
+  assert.match(source, /ipcMain\.on\('menu:action', \(event, id, payload\) => \{\s*if \(!isMenuSender\(event\)\) return;/);
   assert.match(source, /localTarget && Number\.isInteger\(port\) && \(await findPortOwnerAsync\(port\)\)/);
   assert.match(source, /err\.code === 'ECONNREFUSED'/);
   assert.match(source, /if \(options\.ownedOnly\) throw new Error/);

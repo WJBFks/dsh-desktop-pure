@@ -64,7 +64,8 @@ vm.runInContext([
 async function run() {
   context.bindUpdateControls();
   context.handleRequestedSection('about'); context.handleRequestedSection('appearance');
-  assert.deepEqual(shownSections, ['about'], 'titlebar navigation opens only the About section');
+  context.handleRequestedSection('startup');
+  assert.deepEqual(shownSections, ['about', 'startup'], 'update and settings entries open their respective sections');
   const pending = check.listeners.click();
   assert.equal(check.disabled, true, 'checking disables repeat click');
   await Promise.resolve(); assert.equal(checkCalls, 1);
